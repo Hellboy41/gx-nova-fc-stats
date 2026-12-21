@@ -1,0 +1,37 @@
+import { verifyDiscordSignature, snowflake, uuid } from "@/lib/composition/availability-discord";
+import { createAdminClient } from "@/lib/supabase/admin";
+export const dynamic="force-dynamic";
+export const runtime="nodejs";
+const reply=(content:string)=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+export async function POST(request:Request) {
+  const size=Number(request.headers.get("content-length")||0);
+  if(size>65536) return new Response(null,{status:413});
+  const body=await request.text();
+  if(Buffer.byteLength(body)>65536) return new Response(null,{status:413});
+  if(!verifyDiscordSignature(body,request.headers.get("x-signature-ed25519"),
+      request.headers.get("x-signature-timestamp"),process.env.DISCORD_APPLICATION_PUBLIC_KEY))
+    return new Response(null,{status:401});
+  let event;
+  try { event=JSON.parse(body); } catch { return new Response(null,{status:400}); }
+  if(event.type===1) return Response.json({type:1});
+  if(process.env.VERCEL_ENV==="preview") return reply("Les disponibilités sont désactivées en test.");
+  if(event.type!==3 || event.data?.component_type!==2) return reply("Interaction inconnue.");
+  const match=typeof event.data?.custom_id==="string"
+    ? event.data.custom_id.match(/^atyom_avail:([0-9a-f-]{36}):(available|maybe|absent)$/i):null;
+  const user=event.member?.user;
+  if(!match || !uuid(match[1]) || !snowflake(event.guild_id) || !snowflake(event.channel_id) ||
+     !snowflake(event.message?.id) || !snowflake(user?.id) || user.bot)
+    return reply("Cette interaction ne peut pas être enregistrée.");
+  const rawName=event.member?.nick || user.global_name || user.username || "";
+  const name=typeof rawName==="string"?rawName.trim().replace(/[\u0000-\u001f\u007f]/g,"").slice(0,40):"";
+  try {
+    const {data,error}=await createAdminClient().rpc("record_team_availability",{
+      p_request:match[1],p_guild:event.guild_id,p_channel:event.channel_id,p_message:event.message.id,
+      p_user:user.id,p_name:name.length>=2?name:"Joueur "+user.id.slice(-4),p_status:match[2],
+    }).abortSignal(AbortSignal.timeout(1800));
+    if(error) return reply("Impossible d’enregistrer ta réponse pour le moment. Réessaie.");
+    if(!data) return reply("Cette collecte est close ou indisponible.");
+    const label=match[2]==="available"?"disponible":match[2]==="maybe"?"incertain":"absent";
+    return reply("Ta disponibilité est enregistrée · "+label+". Tu peux la modifier avant la clôture.");
+  } catch { return reply("Impossible d’enregistrer ta réponse pour le moment. Réessaie."); }
+}

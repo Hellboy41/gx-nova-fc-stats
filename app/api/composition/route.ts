@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { compositionAccess, compositionPreview, compositionRosters, json, readPosts, readSession, sameOrigin, sourceComposition } from "@/lib/composition/server";
 import { validSessionDate, validateComposition } from "@/lib/composition/model";
 import { syncCompositionPost, channelSettings } from "@/lib/composition/discord";
+import { applyAvailability, readAvailability, saveDiscordLinks } from "@/lib/composition/availability-discord";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -24,12 +25,13 @@ export async function GET(request:Request) {
         canWrite:auth.profile!.role!=="viewer",canConfigure:false,
         previewMode:true,previewOwner:auth.profile!.userId});
     }
-    const [session,posts,settings]=await Promise.all([
-      readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),
+    const [session,posts,settings,discord]=await Promise.all([
+      readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),readAvailability(rosterId,date),
     ]);
     const source=params.get("source")==="1";
-    const data=source || !session ? await sourceComposition(auth.roster!,date) : session.payload;
-    return json({data,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
+    const base=source || !session ? await sourceComposition(auth.roster!,date) : session.payload;
+    const {data,changed}=applyAvailability(base,discord.state.responses,discord.links,source?null:session?.updated_at);
+    return json({data,needsSave:changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
       channels:settings.channels,botConfigured:settings.botConfigured,canWrite:auth.profile!.role!=="viewer",
       canConfigure:auth.profile!.role==="admin" && auth.profile!.accessScope==="structure"});
   } catch(e) {
@@ -66,6 +68,8 @@ export async function PUT(request:Request) {
       if(!updated) return json({error:"Cette session a été modifiée ailleurs. Recharge-la."},409);
     }
     const warnings:string[]=[];
+    try { await saveDiscordLinks(b.rosterId,data); }
+    catch(e) { warnings.push(e instanceof Error?e.message:"Association Discord indisponible."); }
     const guests=data.players.filter(p=>/^manual:[0-9a-f-]{36}$/.test(p.id));
     if(guests.length) {
       const {error}=await admin.from("team_composition_guests").upsert(guests.map(p=>({

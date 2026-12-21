@@ -3,11 +3,11 @@ import { Shirt } from "lucide-react";
 
 export type PitchPlayer = {slot:string;x:number;y:number;name?:string;number?:number|null;rating?:number|null};
 export type PitchTheme={primary:string;secondary:string};
-type Props={rosterName:string;formation:string;spots:PitchPlayer[];theme:PitchTheme;logoUrl?:string|null;selectedSlot?:string|null;onSelect?:(slot:string)=>void;compact?:boolean};
+type Props={rosterName:string;formation:string;spots:PitchPlayer[];theme:PitchTheme;logoUrl?:string|null;selectedSlot?:string|null;onSelect?:(slot:string)=>void;compact?:boolean;nova?:boolean};
 const safe=(value:string)=>/^#[\da-f]{6}$/i.test(value)?value:"#facc15";
 const initials=(value:string)=>value.split(/[ _-]+/).filter(Boolean).map(v=>v[0]).join("").slice(0,2).toUpperCase()||"11";
 
-export function TacticalPitch({rosterName,formation,spots,theme,logoUrl,selectedSlot,onSelect,compact=false}:Props){
+export function TacticalPitch({rosterName,formation,spots,theme,logoUrl,selectedSlot,onSelect,compact=false,nova=false}:Props){
  const primary=safe(theme.primary),secondary=safe(theme.secondary);
  const starters=spots.filter(s=>s.name).length;
  return <div className="overflow-hidden rounded-[25px] border border-white/10 bg-[#0A1619] shadow-[0_20px_70px_rgba(0,0,0,.35)]">
@@ -21,7 +21,8 @@ export function TacticalPitch({rosterName,formation,spots,theme,logoUrl,selected
    <span className="rounded-full border px-3 py-1.5 text-xs font-black tabular-nums" style={{color:primary,borderColor:primary+"55",backgroundColor:primary+"13"}}>{starters} / 11</span>
   </div>
   <div className={`relative isolate w-full overflow-hidden ${compact?"min-h-[570px] sm:min-h-[690px]":"min-h-[625px] sm:min-h-[760px]"}`}
-   style={{background:"repeating-linear-gradient(180deg,#153D35 0%,#153D35 12.5%,#19473C 12.5%,#19473C 25%)"}}>
+   style={{background:nova?"repeating-linear-gradient(180deg,#171d42 0%,#171d42 12.5%,#22234e 12.5%,#22234e 25%)":
+     "repeating-linear-gradient(180deg,#153D35 0%,#153D35 12.5%,#19473C 12.5%,#19473C 25%)"}}>
    <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-br from-[#040C12]/30 via-transparent to-[#020C10]/45"/>
    <div aria-hidden="true" className="pointer-events-none absolute inset-[5%] rounded-sm border-2 border-white/20"/>
    <div aria-hidden="true" className="pointer-events-none absolute left-[5%] right-[5%] top-1/2 border-t-2 border-white/20"/>
@@ -54,7 +55,7 @@ export function TacticalPitch({rosterName,formation,spots,theme,logoUrl,selected
     ?<button key={spot.slot+"-"+i} type="button" onClick={()=>onSelect?.(spot.slot)} aria-label={`${spot.slot}: ${spot.name||"Libre"}`} title="Choisir ce poste" className={css+" cursor-pointer hover:scale-[1.05] focus-visible:outline-2"} style={position}>{content}</button>
     :<div key={spot.slot+"-"+i} className={css} style={position}>{content}</div>;
    })}
-   <div aria-hidden="true" className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-black uppercase tracking-[.3em] text-white/30">ATYOM ESPORT · Tactical Board</div>
+   <div aria-hidden="true" className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-black uppercase tracking-[.3em] text-white/30">{nova?"AY NOVA · Composition":"ATYOM ESPORT · Tactical Board"}</div>
   </div>
  </div>;
 }

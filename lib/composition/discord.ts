@@ -2,7 +2,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptWebhook, encryptWebhook, parseWebhook } from "@/lib/discord/crypto";
 import { readSession } from "@/lib/composition/server";
 import { renderCompositionImage } from "@/lib/composition/render";
-import { compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
+import { announcementOf, compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
+import { formatAnnouncement } from "@/lib/composition/announcement";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 
 type Channel = { webhook_ciphertext:string; guild_id:string; channel_id:string };
@@ -38,12 +39,13 @@ function ready(kind:PublicationKind,data:Composition) {
     throw new Error("Renseigne le bilan collectif avant de publier le débrief.");
 }
 async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,bytes:Uint8Array,
-                    roster:AtyomRoster,date:string,kind:PublicationKind) {
+                    roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition) {
   const filename=kind+"-"+date+".png";
+  const announcement=announcementOf(data);
   const payload={
-    content:(kind==="composition"?"Composition":"Débrief")+" · "+roster.name+" · "+date,
-    allowed_mentions:{parse:[]},
-    ...(method==="POST"?{username:roster.name.slice(0,80)}:{}),
+    content:kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date,
+    allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
+    ...(method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
     embeds:[{image:{url:"attachment://"+filename}}],
     attachments:[{id:0,filename}],
   };
@@ -106,8 +108,8 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     ready(kind,latestSession.payload);
     const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload);
     let id=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
-    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind);
-    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind);
+    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload);
+    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload);
     const {error}=await admin.from("team_composition_posts").update({
       channel_id:config.channel_id,webhook_id:parsed.id,message_id:id,synced_version:latestSession.version,
       last_error:null,sync_lock_until:null,updated_at:new Date().toISOString(),

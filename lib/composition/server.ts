@@ -4,6 +4,7 @@ import { requireActiveStaff } from "@/lib/auth/require-staff";
 import { activeRosterById, permittedRosters, type AtyomRoster } from "@/lib/platform/rosters";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CLUB_ID } from "@/lib/platform/server-club";
+import { defaultAnnouncement } from "@/lib/composition/announcement";
 import { getArchivedPlayerKeys, getPlayerKey } from "@/lib/players/status";
 import {
   type Composition, type CompositionPlayer, type Availability, AVAILABILITY,
@@ -31,7 +32,7 @@ export async function compositionRosters() {
   const auth = await compositionAccess();
   if (auth.error) return { error:auth.error, rosters:[], canWrite:false, canConfigure:false };
   const rosters = await permittedRosters(auth.profile!);
-  return { error:null, rosters:rosters.map(r => ({ id:r.id, name:r.name,
+  return { error:null, rosters:rosters.map(r => ({ id:r.id, name:r.id==="gx-nova-legacy"?"AY NOVA":r.name,
     primary:r.primary_color, secondary:r.secondary_color })), canWrite:auth.profile!.role !== "viewer",
     canConfigure:auth.profile!.role === "admin" && auth.profile!.accessScope === "structure" };
 }
@@ -62,6 +63,7 @@ export async function sourceComposition(roster:AtyomRoster, date:string, skipGue
   let formation = "3-1-4-2";
   const assignments:Record<string,string> = {}, bench:string[] = [];
   const availability:Record<string,Availability> = {};
+  const announcement={...defaultAnnouncement(),...(roster.id==="gx-nova-legacy"?{}:{instructionsUrl:""})};
   if (roster.workspace_mode === "legacy") {
     const [lineup, matches, archived, plans] = await Promise.all([
       admin.from("lineups").select("formation,lineup,bench").eq("club_id",CLUB_ID).maybeSingle(),
@@ -115,7 +117,7 @@ export async function sourceComposition(roster:AtyomRoster, date:string, skipGue
           !Object.values(assignments).includes("roster:"+id) && !bench.includes("roster:"+id) && bench.length<12) bench.push("roster:"+id);
     }
   }
-  if(skipGuests) return { formation, players, assignments, bench, availability, debrief:emptyDebrief() };
+  if(skipGuests) return { formation, players, assignments, bench, availability, announcement, debrief:emptyDebrief() };
   const guests=await admin.from("team_composition_guests")
     .select("player_key,display_name,shirt_number,discord_id").eq("roster_id",roster.id).eq("is_active",true).order("display_name");
   if(guests.error) throw guests.error;
@@ -126,13 +128,16 @@ export async function sourceComposition(roster:AtyomRoster, date:string, skipGue
       if(player) player.discordId=g.discord_id;
     }
   }
-  return { formation, players, assignments, bench, availability, debrief:emptyDebrief() };
+  return { formation, players, assignments, bench, availability, announcement, debrief:emptyDebrief() };
 }
 export async function readSession(rosterId:string,date:string) {
   const { data,error } = await createAdminClient().from("team_composition_sessions")
     .select("payload,version,updated_at").eq("roster_id",rosterId).eq("session_date",date).maybeSingle();
   if (error) throw error;
-  return data as { payload:Composition; version:number; updated_at:string } | null;
+  if(!data) return null;
+  const session=data as { payload:Composition; version:number; updated_at:string };
+  return {...session,payload:{...session.payload,announcement:session.payload.announcement ??
+    {...defaultAnnouncement(),...(rosterId==="gx-nova-legacy"?{}:{instructionsUrl:""})}}};
 }
 export async function readPosts(rosterId:string,date:string) {
   const { data,error } = await createAdminClient().from("team_composition_posts")

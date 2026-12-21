@@ -4,15 +4,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, Download, Eye, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import {
-  AVAILABILITY, COMPOSITION_FORMATIONS, compositionFormation, normalizeName, todayParis, validateComposition,
+  AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
   type Availability, type Composition, type CompositionPlayer, type PublicationKind,
 } from "@/lib/composition/model";
+import { formatAnnouncement, type Announcement } from "@/lib/composition/announcement";
 
 type Roster={id:string;name:string;primary:string;secondary:string};
 type Post={kind:PublicationKind;message_id:string|null;synced_version:number;last_error:string|null};
 type Channel={kind:PublicationKind;channel_id:string;guild_id:string};
+type DiscordAvailability={configured:boolean;botReady:boolean;requestId:string|null;messageId:string|null;
+  closesAt:string|null;revision:string;responses:{discordId:string;name:string;status:Exclude<Availability,"unknown">;updatedAt:string}[]};
 type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
-  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string};
+  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability};
 type Member={id:string;name:string};
 type Tab="lineup"|"availability"|"debrief"|"settings";
 const availabilityLabels:Record<Availability,string>={
@@ -68,6 +71,10 @@ export function CompositionWorkspace() {
   const [canWrite,setCanWrite]=useState(false);
   const [canConfigure,setCanConfigure]=useState(false);
   const [botConfigured,setBotConfigured]=useState(false);
+  const [discordAvailability,setDiscordAvailability]=useState<DiscordAvailability|null>(null);
+  const [discordUpdated,setDiscordUpdated]=useState(false);
+  const [availabilityChannel,setAvailabilityChannel]=useState("");
+  const [responseLinks,setResponseLinks]=useState<Record<string,string>>({});
   const [previewOwner,setPreviewOwner]=useState("");
   const [previewMode,setPreviewMode]=useState(false);
   const [selectedSlot,setSelectedSlot]=useState("GK");
@@ -111,6 +118,7 @@ export function CompositionWorkspace() {
     const token=++generation.current;
     setLoading(true);setError("");setMessage("");setRemoteChanged(false);setDraft(null);
     setMembers([]);setSearch("");setManualName("");setManualNumber("");setBenchChoice("");setEditingGuest(null);
+    setDiscordAvailability(null);setDiscordUpdated(false);setResponseLinks({});
     try {
       const result=await requestJson("/api/composition"+params()) as SessionResponse;
       if(token!==generation.current)return;
@@ -123,8 +131,9 @@ export function CompositionWorkspace() {
           if(restored&&Number.isSafeInteger(parsed.version)&&parsed.version>0) {data=restored;loadedVersion=parsed.version;}
         } catch { /* Le navigateur peut bloquer le stockage de session. */ }
       }
-      setDraft(data);setSaved(JSON.stringify(data));setVersion(loadedVersion);
+      setDraft(data);setSaved(result.needsSave?"":JSON.stringify(data));setVersion(loadedVersion);
       setPosts(result.posts??[]);setChannels(result.channels??[]);
+      setDiscordAvailability(result.discordAvailability??null);
       setCanWrite(result.canWrite);setCanConfigure(result.canConfigure);setBotConfigured(result.botConfigured);
       setSelectedSlot("GK");
     } catch(e){if(token===generation.current)setError(errorText(e));}
@@ -141,14 +150,22 @@ export function CompositionWorkspace() {
     let active=true;
     const timer=window.setInterval(()=>{
       void requestJson("/api/composition"+params()).then((r:SessionResponse)=>{
-        if(!active||r.version===version)return;
-        if(dirty){setRemoteChanged(true);return;}
-        setDraft(r.data);setSaved(JSON.stringify(r.data));setVersion(r.version);setPosts(r.posts??[]);
-        setChannels(r.channels??[]);setRemoteChanged(false);setMessage("La session a été actualisée.");
+        if(!active)return;
+        const responsesChanged=r.discordAvailability?.revision!==discordAvailability?.revision;
+        if(r.discordAvailability) setDiscordAvailability(r.discordAvailability);
+        if(r.version===version&&!responsesChanged)return;
+        if(dirty){
+          if(r.version!==version) setRemoteChanged(true);
+          if(responsesChanged) setDiscordUpdated(true);
+          return;
+        }
+        setDraft(r.data);setSaved(r.needsSave?"":JSON.stringify(r.data));setVersion(r.version);setPosts(r.posts??[]);
+        setChannels(r.channels??[]);setRemoteChanged(false);
+        setMessage(responsesChanged?"Les disponibilités Discord ont été actualisées. Enregistre la session pour les conserver.":"La session a été actualisée.");
       }).catch(()=>{});
     },20000);
     return ()=>{active=false;window.clearInterval(timer);};
-  },[rosterId,draft,loading,busy,params,version,dirty,previewMode]);
+  },[rosterId,draft,loading,busy,params,version,dirty,previewMode,discordAvailability]);
   useEffect(()=>()=>{if(previewRef.current)URL.revokeObjectURL(previewRef.current);},[]);
   function change(fn:(old:Composition)=>Composition) {
     if(!canWrite)return;
@@ -288,8 +305,57 @@ export function CompositionWorkspace() {
       setChannels(r.channels??[]);setBotConfigured(r.botConfigured);setMessage("Salon Discord configuré.");
     }catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
+  async function configureAvailability() {
+    setBusy(true);setError("");setMessage("");
+    try {
+      await requestJson("/api/composition/availability/config",sendJson("POST",{rosterId,channelId:availabilityChannel.trim()}));
+      const r=await requestJson("/api/composition"+params()) as SessionResponse;
+      setDiscordAvailability(r.discordAvailability??null);setAvailabilityChannel("");
+      setMessage("Salon Disponibilités configuré.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function publishAvailability() {
+    setBusy(true);setError("");setMessage("");
+    try {
+      await requestJson("/api/composition/availability/publish",sendJson("POST",{rosterId,date,version}));
+      const r=await requestJson("/api/composition"+params()) as SessionResponse;
+      setDiscordAvailability(r.discordAvailability??null);setMessage("Collecte des disponibilités publiée dans Discord.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  function associateResponse(id:string) {
+    const response=discordAvailability?.responses.find(r=>r.discordId===id);
+    if(!response||!draft)return;
+    const matching=draft.players.find(p=>normalizeName(p.name)===normalizeName(response.name));
+    const choice=responseLinks[id]??matching?.id??"__new";
+    if(choice==="__new"&&matching){setError("Associe ce compte au joueur existant portant ce nom.");return;}
+    const target=choice==="__new"?"manual:"+crypto.randomUUID():choice;
+    const selected=draft.players.find(p=>p.id===target);
+    if((choice!=="__new"&&(!selected||selected.discordId))||draft.players.length>=100&&choice==="__new"){
+      setError("Ce joueur ne peut pas être associé.");return;
+    }
+    change(old=>({...old,players:choice==="__new"
+      ?[...old.players,{id:target,name:response.name,number:null,discordId:id}]
+      :old.players.map(p=>p.id===target?{...p,discordId:id}:p),
+      availability:{...old.availability,[target]:response.status}}));
+    setMessage("Compte Discord associé. Enregistre la session pour conserver le lien.");
+  }
+  function mergeDiscordResponses() {
+    if(!discordAvailability)return;
+    change(old=>{
+      const availability={...old.availability};
+      for(const response of discordAvailability.responses) {
+        const player=old.players.find(p=>p.discordId===response.discordId);
+        if(player) availability[player.id]=response.status;
+      }
+      return {...old,availability};
+    });
+    setDiscordUpdated(false);setMessage("Réponses des joueurs associés intégrées au brouillon.");
+  }
   function editDebrief(fieldName:"summary"|"staff"|"strengths"|"improvements",value:string) {
     change(old=>({...old,debrief:{...old.debrief,[fieldName]:value}}));
+  }
+  function editAnnouncement<K extends keyof Announcement>(key:K,value:Announcement[K]) {
+    change(old=>({...old,announcement:{...announcementOf(old),[key]:value}}));
   }
   function editRating(slot:string,patch:{rating?:number|null;comment?:string}) {
     change(old=>({...old,debrief:{...old.debrief,ratings:{...old.debrief.ratings,
@@ -326,7 +392,7 @@ export function CompositionWorkspace() {
           <div className="flex gap-2">
             <button type="button" className={button} disabled={busy||loading||!rosterId}
               onClick={()=>{if(!dirty||window.confirm("Abandonner les modifications non enregistrées ?"))void load();}}><RefreshCw size={16}/> Recharger</button>
-            {canWrite&&<button type="button" className={primary} disabled={busy||loading||!draft||(!dirty&&version>0)||remoteChanged} onClick={()=>void save()}>
+            {canWrite&&<button type="button" className={primary} disabled={busy||loading||!draft||(!dirty&&version>0)||remoteChanged||discordUpdated} onClick={()=>void save()}>
               <Save size={16}/> Enregistrer</button>}
           </div>
         </div>
@@ -334,6 +400,8 @@ export function CompositionWorkspace() {
       </section>
       {remoteChanged&&<p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-200">
         Cette session a été modifiée ailleurs. Rechargez-la pour éviter d’écraser les changements.</p>}
+      {discordUpdated&&<div role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-200">
+        De nouvelles disponibilités Discord sont arrivées. <button className="ml-2 underline" onClick={()=>setTab("availability")}>Les intégrer</button></div>}
       {error&&<p role="alert" className="rounded-xl border border-rose-400/40 bg-rose-400/10 p-3 text-sm text-rose-200">{error}</p>}
       {previewMode&&<p role="status" className="rounded-xl border border-sky-400/30 bg-sky-400/10 p-3 text-sm text-sky-200">
         Mode test. Les brouillons sont conservés dans cet onglet. Aucun envoi Discord ni modification de la base de production.</p>}
@@ -357,7 +425,9 @@ export function CompositionWorkspace() {
             </div>
           </div>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,.8fr)]">
-            <TacticalPitch rosterName={roster.name} formation={draft.formation} theme={{primary:roster.primary,secondary:roster.secondary}}
+            <TacticalPitch rosterName={roster.id==="gx-nova-legacy"?"AY NOVA":roster.name} formation={draft.formation}
+              nova={roster.id==="gx-nova-legacy"} logoUrl={roster.id==="gx-nova-legacy"?"/branding/ay-nova.webp":null}
+              theme={roster.id==="gx-nova-legacy"?{primary:"#9b69ff",secondary:"#56d6ff"}:{primary:roster.primary,secondary:roster.secondary}}
               spots={slots.map(s=>({...s,name:byId.get(draft.assignments[s.slot])?.name,number:byId.get(draft.assignments[s.slot])?.number}))}
               selectedSlot={selectedSlot} onSelect={setSelectedSlot}/>
             <div className="space-y-4">
@@ -389,8 +459,54 @@ export function CompositionWorkspace() {
                 <div className="mt-3">{publicationActions("composition")}</div></section>
             </div>
           </div>
+          <section className={card}>
+            <h2 className="text-xl font-black text-[#b9a2ff]">Message de publication</h2>
+            <p className="mt-1 text-sm text-slate-400">Ces informations accompagnent l’affiche dans le salon Compo.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <label><span className={label}>Heure du rendez-vous</span><input type="time" className={field} disabled={!canWrite||busy}
+                value={announcementOf(draft).meetingTime} onChange={e=>editAnnouncement("meetingTime",e.target.value)}/></label>
+              <label><span className={label}>Limite de confirmation</span><input type="time" className={field} disabled={!canWrite||busy}
+                value={announcementOf(draft).deadlineTime} onChange={e=>editAnnouncement("deadlineTime",e.target.value)}/></label>
+              <label><span className={label}>Compétition</span><input className={field} maxLength={40} disabled={!canWrite||busy}
+                value={announcementOf(draft).competition} onChange={e=>editAnnouncement("competition",e.target.value)}/></label>
+            </div>
+            <label className="mt-3 block"><span className={label}>Lien des consignes Discord</span>
+              <input className={field} disabled={!canWrite||busy} value={announcementOf(draft).instructionsUrl}
+                onChange={e=>editAnnouncement("instructionsUrl",e.target.value.trim())}/></label>
+            <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={announcementOf(draft).mentionEveryone}
+              disabled={!canWrite||busy} onChange={e=>editAnnouncement("mentionEveryone",e.target.checked)}/> Mentionner @everyone à la première publication</label>
+            <details className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
+              <summary className="cursor-pointer text-sm font-bold">Voir le texte Discord</summary>
+              <pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-slate-200">{formatAnnouncement(date,draft.formation,announcementOf(draft))}</pre>
+            </details>
+          </section>
         </>}
         {tab==="availability"&&<div className="space-y-4">
+          <section className={card}>
+            <h2 className="text-xl font-black text-[#b9a2ff]">Disponibilités Discord</h2>
+            <p className="mt-1 text-sm text-slate-400">Publiez une collecte avec les boutons Disponible, Incertain et Absent. Les joueurs répondent avec leur compte Discord.</p>
+            {previewMode?<p className="mt-3 text-sm text-sky-200">En test, vous pouvez gérer les statuts manuellement. La collecte réelle sera disponible après configuration du bot et du salon.</p>:<>
+              {!discordAvailability?.botReady&&<p className="mt-3 text-sm text-amber-300">Le token du bot et la clé publique Discord doivent être configurés sur le serveur.</p>}
+              <button className={primary+" mt-3"} disabled={!canWrite||busy||dirty||!version||!discordAvailability?.configured||!discordAvailability?.botReady}
+                onClick={()=>void publishAvailability()}><Send size={16}/>{discordAvailability?.messageId?"Actualiser la collecte":"Publier la collecte"}</button>
+              {discordAvailability?.closesAt&&<p className="mt-2 text-xs text-slate-400">Clôture · {new Date(discordAvailability.closesAt).toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}</p>}
+              {discordUpdated&&<button className={button+" mt-3"} onClick={mergeDiscordResponses}>Intégrer les réponses</button>}
+              {(discordAvailability?.responses.length??0)>0&&<div className="mt-4 space-y-3">
+                {discordAvailability!.responses.map(r=>{
+                  const linked=draft.players.find(p=>p.discordId===r.discordId);
+                  const matching=draft.players.find(p=>normalizeName(p.name)===normalizeName(r.name));
+                  return <div key={r.discordId} className="rounded-xl border border-white/10 bg-black/20 p-3">
+                    <p className="text-sm font-bold">{r.name} · {availabilityLabels[r.status]}</p>
+                    {linked?<p className="mt-1 text-xs text-emerald-300">Associé à {linked.name}</p>:canWrite&&
+                      <div className="mt-2 flex gap-2"><select className={field} value={responseLinks[r.discordId]??matching?.id??"__new"}
+                        onChange={e=>setResponseLinks(old=>({...old,[r.discordId]:e.target.value}))}>
+                        <option value="__new">Créer un joueur</option>{draft.players.filter(p=>!p.discordId).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select><button className={button} disabled={busy} onClick={()=>associateResponse(r.discordId)}>Associer</button></div>}
+                  </div>;
+                })}
+              </div>}
+            </>}
+          </section>
           <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-black">Disponibilités de la session</h2>
               <p className="text-xs text-slate-400">Les statuts servent à choisir les titulaires et remplaçants.</p></div>
@@ -474,6 +590,12 @@ export function CompositionWorkspace() {
                 value={webhooks[kind]} onChange={e=>setWebhooks(old=>({...old,[kind]:e.target.value}))}/></label>
             <button className={button} disabled={busy||!webhooks[kind]}>Enregistrer le webhook</button>
           </form>)}
+          <form className="mt-4 space-y-2" onSubmit={e=>{e.preventDefault();void configureAvailability();}}>
+            <label><span className={label}>Identifiant du salon texte Disponibilités · {discordAvailability?.configured?"Configuré":"À configurer"}</span>
+              <input className={field} required placeholder="ID du salon Discord" value={availabilityChannel}
+                onChange={e=>setAvailabilityChannel(e.target.value)}/></label>
+            <button className={button} disabled={busy||!/^\d{15,24}$/.test(availabilityChannel.trim())}>Enregistrer le salon</button>
+          </form>
           <p className="mt-4 text-xs text-slate-500">La recherche de membres utilise le serveur Discord du webhook Compo et la variable serveur DISCORD_BOT_TOKEN. Changer de webhook crée une nouvelle publication lors du prochain envoi.</p>
         </section>}
       </>}

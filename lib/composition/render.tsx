@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 import { compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
+import { announcementOf } from "@/lib/composition/model";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -78,7 +79,7 @@ async function logoFor(roster:AtyomRoster) {
   try {
     let bytes:Buffer;
     if(roster.id==="gx-nova-legacy") {
-      bytes=await readFile(path.join(process.cwd(),"public","logo-gx-nova.png"));
+      bytes=await readFile(path.join(process.cwd(),"public","branding","ay-nova.webp"));
     } else {
       const storagePath=roster.logo_path;
       if(!storagePath || !storagePath.startsWith("atyom-rosters/"+roster.id+"/assets/") ||
@@ -92,14 +93,14 @@ async function logoFor(roster:AtyomRoster) {
   } catch { return null; }
 }
 export async function renderCompositionImage(roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition) {
-  const accent=safeColor(roster.primary_color,"#22d3ee"), logo=await logoFor(roster);
+  const accent=roster.id==="gx-nova-legacy"?"#9b69ff":safeColor(roster.primary_color,"#22d3ee"), logo=await logoFor(roster);
   const slots=compositionFormation(data.formation)!.slots;
   const byId=new Map(data.players.map(p=>[p.id,p]));
   const dateLabel=new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"})
     .format(new Date(date+"T12:00:00Z"));
   const label=roster.id==="gx-nova-legacy" ? "L’ŒIL DE NØVA" : "DÉBRIEF DE SESSION";
   const width=kind==="composition"?1080:1600;
-  let height=kind==="composition"?1420:1200;
+  let height=kind==="composition"?1460:1200;
   const rows=slots.map(s=>{
     const p=byId.get(data.assignments[s.slot]), r=data.debrief.ratings[s.slot];
     const lines=wrap(r?.comment || "Appréciation non renseignée.",67);
@@ -133,19 +134,78 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
     </Box>;
   });
   const best=byId.get(data.assignments[data.debrief.bestSlot]);
-  const img=<div style={{display:"flex",position:"relative",width,height,backgroundColor:ink,color:white,fontFamily:"sans-serif"}}>
+  const displayName=roster.id==="gx-nova-legacy"?"AY NOVA":roster.name;
+  const poster=<div style={{display:"flex",position:"relative",width:1080,height:1460,backgroundColor:"#090c1b",color:white}}>
+    <Box x={0} y={0} w={1080} h={8} style={{background:"linear-gradient(90deg, #00aaff, #7951ff, #d400eb)"}}/>
+    <Box x={28} y={24} w={132} h={128} background="#17142c" border="2px solid #7356ef" radius={24}
+      style={{alignItems:"center",justifyContent:"center"}}>
+      {logo?<img src={logo} alt="" width={124} height={112} style={{objectFit:"contain"}}/>:displayName.slice(0,2)}
+    </Box>
+    <Label x={180} y={20} w={660} h={30} text={displayName.toUpperCase()+"  •  "+dateLabel.toUpperCase()} size={22} color="#b9a2ff"/>
+    <Label x={177} y={49} w={700} h={65} text="COMPOSITION" size={58} italic color={white}/>
+    <Label x={180} y={114} w={690} h={30} text={announcementOf(data).competition+"  ·  RDV "+announcementOf(data).meetingTime.replace(":","h")} size={23} color="#7edaff"/>
+    <Box x={862} y={51} w={188} h={62} background="#221842" border="2px solid #9b69ff" radius={16}
+      style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:34,fontWeight:700,color:"#d8caff"}}>
+      {data.formation}</Box>
+    <Box x={28} y={174} w={1024} h={1050} radius={24} background="#111b39">
+      <svg width="1024" height="1050" viewBox="0 0 1024 1050">
+        <defs>
+          <linearGradient id="field" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0%" stopColor="#112c49"/><stop offset="55%" stopColor="#192344"/><stop offset="100%" stopColor="#281b4b"/>
+          </linearGradient>
+          <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+            <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#90b6ff" strokeOpacity=".12" strokeWidth="1"/>
+          </pattern>
+        </defs>
+        <rect x="1" y="1" width="1022" height="1048" rx="24" fill="url(#field)" stroke="#7457e8" strokeWidth="3"/>
+        {Array.from({length:10},(_,i)=><rect key={i} x="26" y={26+i*99.8} width="972" height="100" fill={i%2?"#719cff":"#ad8bff"} opacity=".055"/>)}
+        <rect x="26" y="26" width="972" height="998" fill="url(#grid)"/>
+        <g fill="none" stroke="#9dbaff" strokeWidth="3" opacity=".65">
+          <rect x="26" y="26" width="972" height="998" rx="3"/>
+          <path d="M26 525 H998 M302 26 V145 H722 V26 M406 26 V74 H618 V26 M302 1024 V905 H722 V1024 M406 1024 V976 H618 V1024"/>
+          <circle cx="512" cy="525" r="95"/><circle cx="512" cy="525" r="4" fill="#9dbaff"/>
+          <path d="M427 145 Q512 204 597 145 M427 905 Q512 846 597 905"/>
+        </g>
+      </svg>
+      {slots.map(s=>{
+        const player=byId.get(data.assignments[s.slot]), cx=1024*s.x/100, cy=1050*s.y/100;
+        const x=Math.max(8,Math.min(840,cx-92)), y=Math.max(12,cy-53);
+        return <Box key={s.slot} x={x} y={y} w={184} h={112}>
+          <Box x={45} y={0} w={94} h={62}>
+            <svg width="94" height="62" viewBox="0 0 100 66">
+              <defs><linearGradient id={"shirt-"+s.slot} x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0%" stopColor="#0d96e4"/><stop offset="52%" stopColor="#4c35b9"/><stop offset="100%" stopColor="#9b38da"/>
+              </linearGradient></defs>
+              <path d="M28 5 L39 2 Q50 16 61 2 L72 5 L97 22 L84 40 L74 33 L74 64 L26 64 L26 33 L16 40 L3 22 Z"
+                fill={"url(#shirt-"+s.slot+")"} stroke="#bca6ff" strokeWidth="2"/>
+              <path d="M28 8 L36 62 M72 8 L64 62" stroke="#62d7ff" strokeWidth="2" opacity=".65"/>
+            </svg>
+          </Box>
+          <Box x={49} y={16} w={86} h={39}
+            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:28,fontWeight:700,color:"#ffffff"}}>
+            {player?.number??"—"}</Box>
+          <Box x={0} y={67} w={184} h={40} background="#0a1024" border="1px solid #7665be" radius={9}
+            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:25,fontWeight:700,color:white}}>
+            {short(player?.name??"Libre",16)}</Box>
+          <Box x={0} y={4} w={48} h={26} background="#56d6ff" radius={6}
+            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:16,fontWeight:700,color:"#071422"}}>{s.slot}</Box>
+        </Box>;
+      })}
+    </Box>
+    <Box x={28} y={1246} w={1024} h={182} background="#17152d" border="2px solid #644caa" radius={22}>
+      <Label x={22} y={10} w={960} h={35} text="BANC DES REMPLAÇANTS" size={26} color="#b9a2ff"/>
+      <Lines x={22} y={56} w={980} lines={wrap(data.bench.map(id=>byId.get(id)?.name??"").join("  ·  ")||"Aucun remplaçant",62).slice(0,4)} size={24} lineHeight={29}/>
+    </Box>
+  </div>;
+  const img=kind==="composition"?poster:<div style={{display:"flex",position:"relative",width,height,backgroundColor:ink,color:white,fontFamily:"sans-serif"}}>
     <Box x={0} y={0} w={width} h={8} background={accent}/>
     <Box x={32} y={24} w={80} h={80} background={panel} border={"2px solid "+accent} radius={15}
       style={{alignItems:"center",justifyContent:"center",fontSize:28,fontWeight:900,color:gold}}>
       {logo?<img src={logo} alt="" width={72} height={72} style={{objectFit:"contain"}}/>:roster.name.slice(0,2).toUpperCase()}
     </Box>
-    <Label x={130} y={20} w={width-160} h={38} text={short(roster.name.toUpperCase()+"  •  "+dateLabel,75)} size={24} color={gold}/>
-    <Label x={130} y={56} w={width-160} h={52} text={kind==="composition"?"COMPOSITION  ·  "+data.formation:label+"  ·  "+data.formation} size={43} italic/>
-    {kind==="composition"?<>
-      <Pitch data={{...data,debrief:{...data.debrief,ratings:{}}}} x={48} y={135} w={984} h={1030} accent={accent}/>
-      <Label x={48} y={1190} w={980} text="REMPLAÇANTS" color={gold} size={24}/>
-      <Lines x={48} y={1228} w={980} lines={wrap(data.bench.map(id=>byId.get(id)?.name ?? "").join(" · ") || "Aucun",65).slice(0,4)} size={22}/>
-    </>:<>
+    <Label x={130} y={20} w={width-160} h={38} text={short(displayName.toUpperCase()+"  •  "+dateLabel,75)} size={24} color={gold}/>
+    <Label x={130} y={56} w={width-160} h={52} text={label+"  ·  "+data.formation} size={43} italic/>
+    <>
       <Pitch data={data} x={28} y={130} w={500} h={pitchH} accent={accent}/>
       <Box x={28} y={800} w={500} h={83} background={panel} border={"1px solid "+gold} radius={12}>
         <Label x={14} y={4} w={470} text="HOMME DE LA SESSION" size={18} color={gold}/>
@@ -159,7 +219,7 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
       {sectionsUI}
       <Label x={550} y={topRows-40} w={1000} h={36} text="APPRÉCIATIONS INDIVIDUELLES" size={23} color={gold}/>
       {rowUI}
-    </>}
+    </>
   </div>;
   const fontDir=path.join(process.cwd(),"public","fonts","barlow");
   const [bold,italic,regular]=await Promise.all([

@@ -23,3 +23,19 @@ Sur Vercel Preview, la page charge les effectifs existants en lecture seule. Les
 ## Vérifications
 
 Exécuter npm run test:composition et npm run build. Sur l’environnement de production, vérifier les droits avec un compte Staff dédié, puis configurer des webhooks de test avant de publier.
+
+## Affiche AY NOVA et annonce Discord
+
+La composition de l’instance historique utilise le logo AY NOVA et une affiche avec terrain, maillots, postes et banc. Le formulaire de publication permet de régler la compétition, l’heure du rendez-vous, la limite de confirmation, le lien des consignes et la mention @everyone. La date et le dispositif proviennent de la session. Le message Compo déjà publié est actualisé après enregistrement. La mention est autorisée à la création si la case est cochée. Les modifications suivantes n’envoient pas de nouvelle notification.
+
+## Disponibilités Discord
+
+1. Appliquer les deux migrations de composition et de disponibilités sur la base de l’instance avant le déploiement en production.
+2. Créer une application Discord et installer son bot sur le serveur. Le bot doit voir le salon Disponibilités et pouvoir y envoyer des messages. La recherche de membres dépend des autorisations et des intents requis par Discord.
+3. Renseigner côté serveur dans Vercel les variables DISCORD_BOT_TOKEN et DISCORD_APPLICATION_PUBLIC_KEY. Le token et la clé publique doivent appartenir à la même application. Garder le token secret.
+4. Dans le portail développeur Discord, définir l’URL des interactions sur https://gx-nova-fc-stats.vercel.app/api/discord/interactions . Si l’application possède déjà un gestionnaire d’interactions, utiliser une application dédiée ou intégrer la route au gestionnaire existant.
+5. Dans Salons Discord, configurer le webhook Compo et saisir l’identifiant du salon texte Disponibilités du même serveur. Configurer aussi le webhook Débrief si nécessaire.
+6. Dans Disponibilités, enregistrer la session puis publier la collecte. Les joueurs répondent avec les boutons Disponible, Incertain et Absent avant la limite de confirmation. Une nouvelle réponse remplace la précédente.
+7. À la première réponse, associer le compte Discord au joueur existant ou créer un invité, puis enregistrer. Les associations sont réutilisées pour les sessions suivantes. Les réponses des joueurs associés sont reprises au chargement et vérifiées périodiquement. Enregistrer pour conserver les changements.
+
+Les routes d’interaction vérifient la signature Discord et le salon, le serveur, le message et l’heure de clôture de la collecte. Les réponses sont personnelles et les comptes sont identifiés par leur ID Discord. En aperçu Vercel, aucune collecte ni publication réelle n’est effectuée.

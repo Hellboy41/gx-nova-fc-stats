@@ -1,4 +1,5 @@
 import { ROSTER_FORMATIONS, type Formation } from "@/lib/platform/roster-formations";
+import { defaultAnnouncement, validateAnnouncement, type Announcement } from "@/lib/composition/announcement";
 
 const position = (slot: string, x: number, y: number) => ({ slot, label: slot, x, y });
 const extra: Formation[] = [
@@ -30,7 +31,9 @@ export type Debrief = {
 export type Composition = {
   formation: string; players: CompositionPlayer[]; assignments: Record<string, string>;
   bench: string[]; availability: Record<string, Availability>; debrief: Debrief;
+  announcement?: Announcement;
 };
+export const announcementOf = (data:Composition) => data.announcement ?? defaultAnnouncement();
 export type PublicationKind = "composition" | "debrief";
 export const emptyDebrief = (): Debrief => ({
   summary: "", staff: "", strengths: "", improvements: "", ratings: {}, bestSlot: "",
@@ -56,7 +59,7 @@ export function validateComposition(raw: unknown): Composition | null {
       !b.availability || typeof b.availability !== "object" || Array.isArray(b.availability) ||
       !b.debrief || typeof b.debrief !== "object" || Array.isArray(b.debrief)) return null;
   const players: CompositionPlayer[] = [];
-  const ids = new Set<string>(), names = new Set<string>();
+  const ids = new Set<string>(), names = new Set<string>(), discordIds = new Set<string>();
   for (const rawPlayer of b.players) {
     if (!rawPlayer || typeof rawPlayer !== "object") return null;
     const p = rawPlayer as Record<string, unknown>;
@@ -64,8 +67,9 @@ export function validateComposition(raw: unknown): Composition | null {
         typeof p.name !== "string" || p.name.trim().length < 2 || p.name.trim().length > 40 ||
         /[\u0000-\u001f\u007f]/.test(p.name) || ids.has(p.id) || names.has(normalizeName(p.name)) ||
         !(p.number === null || (typeof p.number === "number" && Number.isInteger(p.number) && p.number >= 1 && p.number <= 99)) ||
-        (p.discordId !== undefined && (typeof p.discordId !== "string" || !/^\d{15,24}$/.test(p.discordId)))) return null;
+        (p.discordId !== undefined && (typeof p.discordId !== "string" || !/^\d{15,24}$/.test(p.discordId) || discordIds.has(p.discordId)))) return null;
     ids.add(p.id); names.add(normalizeName(p.name));
+    if(typeof p.discordId==="string") discordIds.add(p.discordId);
     players.push({ id:p.id, name:p.name.trim(), number:p.number as number | null,
       ...(p.discordId ? { discordId:p.discordId as string } : {}) });
   }
@@ -85,6 +89,8 @@ export function validateComposition(raw: unknown): Composition | null {
     if (!ids.has(id) || !AVAILABILITY.includes(status as Availability)) return null;
     availability[id] = status as Availability;
   }
+  const announcement = b.announcement === undefined ? defaultAnnouncement() : validateAnnouncement(b.announcement);
+  if(!announcement) return null;
   const d = b.debrief as Record<string,unknown>;
   const fields = ["summary","staff","strengths","improvements"] as const;
   const clean = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v.trim() : null;
@@ -101,7 +107,7 @@ export function validateComposition(raw: unknown): Composition | null {
         Number.isFinite(r.rating) && r.rating >= 0 && r.rating <= 10 && Number.isInteger(r.rating * 2)))) return null;
     ratings[slot] = { rating:r.rating as number | null, comment };
   }
-  return { formation:b.formation, players, assignments, bench, availability,
+  return { formation:b.formation, players, assignments, bench, availability, announcement,
     debrief:{ summary:texts[0]!, staff:texts[1]!, strengths:texts[2]!, improvements:texts[3]!,
       ratings, bestSlot:d.bestSlot } };
 }

@@ -47,3 +47,38 @@ test("génère des PNG pour la composition et le débrief",async()=>{
     if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-"+kind+".png",bytes);
   }
 });
+
+import { defaultAnnouncement, formatAnnouncement, validateAnnouncement } from "@/lib/composition/announcement";
+import { applyAvailability, parisDeadline, verifyDiscordSignature } from "@/lib/composition/availability-discord";
+import { generateKeyPairSync, sign } from "node:crypto";
+
+test("annonce Discord personnalisée et mentions contrôlées",()=>{
+  const a=defaultAnnouncement(), content=formatAnnouncement("2026-08-12","3-1-4-2",a);
+  assert.match(content,/COMPO DU 12\/08/);
+  assert.match(content,/20H50/);
+  assert.match(content,/3-1-4-2/);
+  assert.match(content,/@everyone$/);
+  assert.doesNotMatch(formatAnnouncement("2026-08-12","3-1-4-2",{...a,mentionEveryone:false}),/@everyone/);
+  assert.equal(validateAnnouncement({...a,competition:"@everyone"}),null);
+  assert.equal(validateAnnouncement({...a,instructionsUrl:"https://example.com"}),null);
+});
+test("signature Discord et échéance de Paris",()=>{
+  const {publicKey,privateKey}=generateKeyPairSync("ed25519");
+  const key=publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex");
+  const ts=String(Math.floor(Date.now()/1000)), body='{"type":1}';
+  const signature=sign(null,Buffer.from(ts+body),privateKey).toString("hex");
+  assert.ok(verifyDiscordSignature(body,signature,ts,key));
+  assert.equal(verifyDiscordSignature(body+" ",signature,ts,key),false);
+  assert.equal(verifyDiscordSignature(body,signature,ts,key,Date.now()+600000),false);
+  assert.equal(parisDeadline("2026-12-21","19:00"),"2026-12-21T18:00:00.000Z");
+  assert.equal(parisDeadline("2026-08-12","19:00"),"2026-08-12T17:00:00.000Z");
+});
+test("les réponses sont associées par identifiant Discord",()=>{
+  const data=fixture(), id="123456789012345678";
+  const responses=[{discordId:id,name:"Autre pseudo",status:"available" as const,updatedAt:"2026-12-21T12:00:00Z"}];
+  const result=applyAvailability(data,responses,{[id]:data.players[1].id});
+  assert.equal(result.data.availability[data.players[1].id],"available");
+  assert.equal(result.data.players[1].discordId,id);
+  const old=applyAvailability(data,responses,{[id]:data.players[1].id},"2026-12-21T13:00:00Z");
+  assert.equal(old.data.availability[data.players[1].id],undefined);
+});

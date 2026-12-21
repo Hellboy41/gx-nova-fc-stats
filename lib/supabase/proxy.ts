@@ -35,6 +35,12 @@ export async function updateSession(
 ) {
   const pathname = request.nextUrl.pathname;
 
+  // Discord signe cette route publique. La signature est vérifiée dans le handler.
+  if (pathname === "/api/discord/interactions") {
+    if (request.method !== "POST") return new Response(null, {status:405});
+    return NextResponse.next();
+  }
+
   /*
    * Vercel Cron appelle cette route sans session Supabase.
    * On l'autorise uniquement si le secret Vercel est présent
