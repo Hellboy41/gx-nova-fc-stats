@@ -8,7 +8,7 @@ export async function POST(request:Request) {
   const b=await request.json().catch(()=>null);
   if(!b || typeof b.rosterId!=="string" || !validSessionDate(b.date) ||
     !["composition","debrief"].includes(b.kind)) return json({error:"Aperçu invalide."},400);
-  const auth=await compositionAccess(b.rosterId,true);
+  const auth=await compositionAccess(b.rosterId);
   if(auth.error) return auth.error;
   const data=validateComposition(b.data);
   if(!data) return json({error:"Composition invalide."},400);

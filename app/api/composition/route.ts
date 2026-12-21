@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { compositionAccess, compositionRosters, json, readPosts, readSession, sameOrigin, sourceComposition } from "@/lib/composition/server";
+import { compositionAccess, compositionPreview, compositionRosters, json, readPosts, readSession, sameOrigin, sourceComposition } from "@/lib/composition/server";
 import { validSessionDate, validateComposition } from "@/lib/composition/model";
 import { syncCompositionPost, channelSettings } from "@/lib/composition/discord";
 
@@ -18,6 +18,12 @@ export async function GET(request:Request) {
     if(!validSessionDate(date)) return json({error:"Date de session invalide."},400);
     const auth=await compositionAccess(rosterId);
     if(auth.error) return auth.error;
+    if(compositionPreview()) {
+      const data=await sourceComposition(auth.roster!,date,true);
+      return json({data,version:0,posts:[],channels:[],botConfigured:false,
+        canWrite:auth.profile!.role!=="viewer",canConfigure:false,
+        previewMode:true,previewOwner:auth.profile!.userId});
+    }
     const [session,posts,settings]=await Promise.all([
       readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),
     ]);
@@ -27,13 +33,14 @@ export async function GET(request:Request) {
       channels:settings.channels,botConfigured:settings.botConfigured,canWrite:auth.profile!.role!=="viewer",
       canConfigure:auth.profile!.role==="admin" && auth.profile!.accessScope==="structure"});
   } catch(e) {
-    console.error("Chargement composition",e instanceof Error?e.message:"Erreur");
+    console.error("Chargement composition",e instanceof Error?e.message:(e && typeof e==="object" && "code" in e?String(e.code):"Erreur"));
     return json({error:"Impossible de charger la session de composition."},500);
   }
 }
 
 export async function PUT(request:Request) {
   if(!sameOrigin(request)) return json({error:"Origine interdite."},403);
+  if(compositionPreview()) return json({error:"L’enregistrement serveur est désactivé sur les aperçus."},403);
   try {
     const b=await request.json().catch(()=>null);
     if(!b || typeof b.rosterId!=="string" || !validSessionDate(b.date) ||

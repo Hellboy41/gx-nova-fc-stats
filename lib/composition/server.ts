@@ -11,6 +11,8 @@ import {
 } from "@/lib/composition/model";
 
 export const HEADERS = { "Cache-Control":"private, no-store" };
+// Les aperçus Vercel partagent parfois la base de production.
+export const compositionPreview = () => process.env.VERCEL_ENV === "preview";
 export const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers:HEADERS });
 export const sameOrigin = (request: Request) =>
   !request.headers.get("origin") || request.headers.get("origin") === new URL(request.url).origin;
@@ -41,7 +43,7 @@ const asObject = (v:unknown): Record<string,unknown> =>
   v && typeof v === "object" && !Array.isArray(v) ? v as Record<string,unknown> : {};
 const asText = (v:unknown) => typeof v === "string" ? v.trim().slice(0,40) : "";
 
-export async function sourceComposition(roster:AtyomRoster, date:string): Promise<Composition> {
+export async function sourceComposition(roster:AtyomRoster, date:string, skipGuests=false): Promise<Composition> {
   const admin = createAdminClient();
   const players:CompositionPlayer[] = [];
   const byName = new Map<string,string>();
@@ -113,6 +115,7 @@ export async function sourceComposition(roster:AtyomRoster, date:string): Promis
           !Object.values(assignments).includes("roster:"+id) && !bench.includes("roster:"+id) && bench.length<12) bench.push("roster:"+id);
     }
   }
+  if(skipGuests) return { formation, players, assignments, bench, availability, debrief:emptyDebrief() };
   const guests=await admin.from("team_composition_guests")
     .select("player_key,display_name,shirt_number,discord_id").eq("roster_id",roster.id).eq("is_active",true).order("display_name");
   if(guests.error) throw guests.error;

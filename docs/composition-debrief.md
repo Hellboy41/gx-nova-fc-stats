@@ -4,6 +4,8 @@ La page /composition regroupe le terrain interactif, les disponibilités, les in
 
 ## Mise en service
 
+Sur Vercel Preview, la page charge les effectifs existants en lecture seule. Les brouillons sont enregistrés dans le stockage de session de l’onglet. La publication Discord et les écritures serveur sont désactivées. Ce mode permet de tester le terrain et les aperçus PNG sans migration de la base de production.
+
 1. Appliquer la migration Supabase team_composition_workspace sur le projet associé à cette instance GX NØVA avant de déployer le code.
 2. Dans Paramètres et accès, attribuer le périmètre « Composition et débrief uniquement » aux comptes Staff concernés, puis sélectionner leurs équipes. Un compte Viewer conserve la lecture seule.
 3. Depuis la page Composition et débrief, un administrateur ouvre Salons Discord et renseigne les webhooks des salons Compo et Débrief pour chaque équipe. Les URL sont chiffrées avec ATYOM_DISCORD_WEBHOOK_KEY, déjà utilisé par les publications Discord de la plateforme.

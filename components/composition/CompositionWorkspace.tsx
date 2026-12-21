@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, Download, Eye, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import {
-  AVAILABILITY, COMPOSITION_FORMATIONS, compositionFormation, normalizeName, todayParis,
+  AVAILABILITY, COMPOSITION_FORMATIONS, compositionFormation, normalizeName, todayParis, validateComposition,
   type Availability, type Composition, type CompositionPlayer, type PublicationKind,
 } from "@/lib/composition/model";
 
@@ -12,7 +12,7 @@ type Roster={id:string;name:string;primary:string;secondary:string};
 type Post={kind:PublicationKind;message_id:string|null;synced_version:number;last_error:string|null};
 type Channel={kind:PublicationKind;channel_id:string;guild_id:string};
 type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
-  canWrite:boolean;canConfigure:boolean};
+  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string};
 type Member={id:string;name:string};
 type Tab="lineup"|"availability"|"debrief"|"settings";
 const availabilityLabels:Record<Availability,string>={
@@ -33,6 +33,7 @@ const sendJson=(method:string,body:unknown):RequestInit=>({
   method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
 });
 function errorText(e:unknown){return e instanceof Error?e.message:"Une erreur est survenue.";}
+const previewKey=(owner:string,roster:string,day:string)=>`atyom-composition-preview:${owner}:${roster}:${day}`;
 function mergeSource(current:Composition,source:Composition,replace:boolean):Composition {
   const players=[...current.players], map=new Map<string,string>();
   for(const p of source.players) {
@@ -67,6 +68,8 @@ export function CompositionWorkspace() {
   const [canWrite,setCanWrite]=useState(false);
   const [canConfigure,setCanConfigure]=useState(false);
   const [botConfigured,setBotConfigured]=useState(false);
+  const [previewOwner,setPreviewOwner]=useState("");
+  const [previewMode,setPreviewMode]=useState(false);
   const [selectedSlot,setSelectedSlot]=useState("GK");
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState(false);
@@ -111,7 +114,16 @@ export function CompositionWorkspace() {
     try {
       const result=await requestJson("/api/composition"+params()) as SessionResponse;
       if(token!==generation.current)return;
-      setDraft(result.data);setSaved(JSON.stringify(result.data));setVersion(result.version);
+      let data=result.data, loadedVersion=result.version;
+      setPreviewMode(Boolean(result.previewMode));setPreviewOwner(result.previewOwner??"");
+      if(result.previewMode&&result.previewOwner) {
+        try {
+          const stored=sessionStorage.getItem(previewKey(result.previewOwner,rosterId,date));
+          const parsed=stored?JSON.parse(stored):null, restored=validateComposition(parsed?.data);
+          if(restored&&Number.isSafeInteger(parsed.version)&&parsed.version>0) {data=restored;loadedVersion=parsed.version;}
+        } catch { /* Le navigateur peut bloquer le stockage de session. */ }
+      }
+      setDraft(data);setSaved(JSON.stringify(data));setVersion(loadedVersion);
       setPosts(result.posts??[]);setChannels(result.channels??[]);
       setCanWrite(result.canWrite);setCanConfigure(result.canConfigure);setBotConfigured(result.botConfigured);
       setSelectedSlot("GK");
@@ -125,7 +137,7 @@ export function CompositionWorkspace() {
     return ()=>{active=false;counter.current++;};
   },[load]);
   useEffect(()=>{
-    if(!rosterId||!draft||loading||busy)return;
+    if(previewMode||!rosterId||!draft||loading||busy)return;
     let active=true;
     const timer=window.setInterval(()=>{
       void requestJson("/api/composition"+params()).then((r:SessionResponse)=>{
@@ -136,7 +148,7 @@ export function CompositionWorkspace() {
       }).catch(()=>{});
     },20000);
     return ()=>{active=false;window.clearInterval(timer);};
-  },[rosterId,draft,loading,busy,params,version,dirty]);
+  },[rosterId,draft,loading,busy,params,version,dirty,previewMode]);
   useEffect(()=>()=>{if(previewRef.current)URL.revokeObjectURL(previewRef.current);},[]);
   function change(fn:(old:Composition)=>Composition) {
     if(!canWrite)return;
@@ -201,7 +213,7 @@ export function CompositionWorkspace() {
     if(!window.confirm("Retirer cet invité de la liste réutilisable ? Les anciennes sessions restent conservées."))return;
     setBusy(true);setError("");setMessage("");
     try {
-      await requestJson("/api/composition/players",sendJson("DELETE",{rosterId,playerId:id}));
+      if(!previewMode) await requestJson("/api/composition/players",sendJson("DELETE",{rosterId,playerId:id}));
       change(old=>{
         const availability={...old.availability};delete availability[id];
         return {...old,players:old.players.filter(p=>p.id!==id),availability};
@@ -222,6 +234,14 @@ export function CompositionWorkspace() {
     if(!draft||!canWrite)return;
     setBusy(true);setError("");setMessage("");
     try{
+      if(previewMode) {
+        if(!previewOwner) throw new Error("Session de test indisponible.");
+        const valid=validateComposition(draft);
+        if(!valid) throw new Error("Composition invalide. Vérifie les joueurs, postes et notes.");
+        sessionStorage.setItem(previewKey(previewOwner,rosterId,date),JSON.stringify({data:valid,version:version+1}));
+        setVersion(version+1);setSaved(JSON.stringify(draft));
+        setMessage("Brouillon enregistré dans cet onglet pour le test.");return;
+      }
       const r=await requestJson("/api/composition",sendJson("PUT",{rosterId,date,version,data:draft}));
       setVersion(r.version);setSaved(JSON.stringify(draft));setPosts(r.posts??[]);setRemoteChanged(false);
       if(r.warnings?.length)setError("Session enregistrée. "+r.warnings.join(" · "));
@@ -241,7 +261,7 @@ export function CompositionWorkspace() {
     if(!draft)return;
     setBusy(true);setError("");
     try {
-      const response=canWrite
+      const response=canWrite||previewMode
         ?await fetch("/api/composition/preview",{...sendJson("POST",{rosterId,date,kind,data:draft}),cache:"no-store"})
         :await fetch("/api/composition/image"+params()+"&kind="+kind,{cache:"no-store"});
       if(!response.ok){const b=await response.json().catch(()=>({}));throw new Error(b.error??"Aperçu indisponible.");}
@@ -281,9 +301,9 @@ export function CompositionWorkspace() {
     const configured=channels.some(c=>c.kind===kind);
     return <div className="flex flex-wrap items-center gap-2">
       <button className={button} disabled={busy||!draft||(!canWrite&&version===0)} onClick={()=>void openPreview(kind)}><Eye size={16}/> Aperçu PNG</button>
-      {canWrite&&<button className={primary} disabled={busy||dirty||version===0||!configured||validCount!==11||(kind==="debrief"&&!draft?.debrief.summary.trim())}
+      {canWrite&&!previewMode&&<button className={primary} disabled={busy||dirty||version===0||!configured||validCount!==11||(kind==="debrief"&&!draft?.debrief.summary.trim())}
         onClick={()=>void publish(kind)}><Send size={16}/>{post?.message_id?"Actualiser Discord":"Publier sur Discord"}</button>}
-      <span className="text-xs text-slate-400">{!configured?"Salon à configurer":post?.message_id?
+      <span className="text-xs text-slate-400">{previewMode?"Publication Discord désactivée en test":!configured?"Salon à configurer":post?.message_id?
         (post.last_error||post.synced_version!==version?"Synchronisation à vérifier":"Publié sur Discord"):"Pas encore publié"}</span>
     </div>;
   }
@@ -315,6 +335,8 @@ export function CompositionWorkspace() {
       {remoteChanged&&<p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-200">
         Cette session a été modifiée ailleurs. Rechargez-la pour éviter d’écraser les changements.</p>}
       {error&&<p role="alert" className="rounded-xl border border-rose-400/40 bg-rose-400/10 p-3 text-sm text-rose-200">{error}</p>}
+      {previewMode&&<p role="status" className="rounded-xl border border-sky-400/30 bg-sky-400/10 p-3 text-sm text-sky-200">
+        Mode test. Les brouillons sont conservés dans cet onglet. Aucun envoi Discord ni modification de la base de production.</p>}
       {message&&<p role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 p-3 text-sm text-emerald-200">{message}</p>}
       {loading&&<p className={card}>Chargement de la session…</p>}
       {!loading&&draft&&roster&&<>
