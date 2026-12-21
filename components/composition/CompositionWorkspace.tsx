@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Download, Eye, Home, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Trophy, Users } from "lucide-react";
+import { ClipboardList, Download, Eye, Home, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Trash2, Trophy, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import Link from "next/link";
 import { PresenceLinks } from "@/components/composition/PresenceLinks";
@@ -84,6 +84,8 @@ export function CompositionWorkspace() {
   const [sessions,setSessions]=useState<SessionListItem[]>([]);
   const [confirmations,setConfirmations]=useState<Confirmations>({});
   const [sessionsError,setSessionsError]=useState("");
+  const [sessionActionNotice,setSessionActionNotice]=useState("");
+  const [sessionActionError,setSessionActionError]=useState("");
   const [listRevision,setListRevision]=useState(0);
   const [rosterId,setRosterId]=useState("");
   const [date,setDate]=useState(()=>todayParis());
@@ -155,6 +157,26 @@ export function CompositionWorkspace() {
   function selectDate(day:string) {
     if(day===date) return;
     if(!dirty||window.confirm("Quitter le brouillon non enregistré ?")) setDate(day);
+  }
+  async function deleteSession(item:SessionListItem) {
+    const day=item.date.split("-").reverse().join("/");
+    const draftWarning=item.date===date&&dirty?" Les modifications non enregistrées seront perdues.":"";
+    if(!window.confirm("Supprimer définitivement la session du "+day+" ?"+
+      " La composition, le débrief, les réponses et le sondage MVP seront supprimés du site."+
+      " Les messages Discord resteront en place et leurs boutons ne fonctionneront plus."+draftWarning)) return;
+    setBusy(true);setSessionActionError("");setSessionActionNotice("");
+    try {
+      await requestJson("/api/composition/sessions",sendJson("DELETE",{rosterId,date:item.date,version:item.version}));
+      const remaining=sessions.filter(s=>s.date!==item.date);
+      setSessions(remaining);setListRevision(n=>n+1);
+      if(item.date===date) {
+        if(remaining.length) setDate(remaining[0].date);
+        else await load();
+      }
+      setSessionActionNotice("Session du "+day+" supprimée.");
+    } catch(e) {
+      setSessionActionError(errorText(e));setListRevision(n=>n+1);
+    } finally {setBusy(false);}
   }
   const load=useCallback(async()=>{
     if(!rosterId||!date)return;
@@ -458,11 +480,15 @@ export function CompositionWorkspace() {
         </div>
         <p className="mt-1 text-xs text-slate-400">Sélectionnez une session pour l’ouvrir. Les compteurs regroupent les disponibilités enregistrées et les réponses Discord.</p>
         {sessionsError&&<p role="alert" className="mt-2 text-sm text-rose-300">{sessionsError}</p>}
+        {sessionActionError&&<p role="alert" className="mt-2 text-sm text-rose-300">{sessionActionError}</p>}
+        {sessionActionNotice&&<p role="status" className="mt-2 text-sm text-emerald-300">{sessionActionNotice}</p>}
         {!sessions.length&&!sessionsError&&<p className="mt-3 text-sm text-slate-400">Aucune session enregistrée pour cette équipe.</p>}
         <div className="mt-3 grid max-h-80 gap-2 overflow-auto sm:grid-cols-2 xl:grid-cols-3">
-          {sessions.map(item=><button type="button" key={item.date} disabled={busy} onClick={()=>selectDate(item.date)}
+          {sessions.map(item=><div key={item.date}
+            className={"rounded-xl border "+(item.date===date?"border-yellow-400 bg-yellow-400/10":"border-white/10 bg-black/15")}>
+            <button type="button" disabled={busy} onClick={()=>selectDate(item.date)}
             aria-pressed={item.date===date}
-            className={"rounded-xl border p-3 text-left hover:bg-white/10 "+(item.date===date?"border-yellow-400 bg-yellow-400/10":"border-white/10 bg-black/15")}>
+            className="w-full rounded-xl p-3 text-left hover:bg-white/10">
             <span className="flex flex-wrap items-center justify-between gap-2">
               <strong className="text-sm">{item.date.split("-").reverse().join("/")}</strong>
               <span className={"rounded-full px-2 py-1 text-[10px] font-bold "+(item.compositionPublished?"bg-emerald-500/20 text-emerald-300":"bg-sky-500/15 text-sky-300")}>
@@ -474,7 +500,15 @@ export function CompositionWorkspace() {
               <span className="text-amber-300">? {item.counts.maybe} incertain</span>
             </span>
             <span className="mt-1 block text-xs text-slate-400">{item.formation}{item.debriefPublished?" · Débrief publié":""}{item.availabilityPublished?" · Collecte Discord":""}{item.mvpPublished?" · MVP publié":""}</span>
-          </button>)}
+            </button>
+            {canWrite&&!previewMode&&<div className="px-3 pb-3">
+              <button type="button" disabled={busy||loading} onClick={()=>void deleteSession(item)}
+                aria-label={"Supprimer la session du "+item.date.split("-").reverse().join("/")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 px-2.5 py-1.5 text-xs font-bold text-rose-300 hover:bg-rose-500/15 disabled:opacity-45">
+                <Trash2 size={14}/> Supprimer
+              </button>
+            </div>}
+          </div>)}
         </div>
       </section>
       {remoteChanged&&<p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-200">
