@@ -1,6 +1,7 @@
 import { verifyDiscordSignature, snowflake, uuid } from "@/lib/composition/availability-discord";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { after } from "next/server";
+import { syncMvpPoll } from "@/lib/composition/mvp-poll";
 import { syncAvailabilityMessage } from "@/lib/composition/availability-publication";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
@@ -18,10 +19,30 @@ export async function POST(request:Request) {
   try { event=JSON.parse(body); } catch { return new Response(null,{status:400}); }
   if(event.type===1) return Response.json({type:1});
   if(process.env.VERCEL_ENV==="preview") return reply("Les disponibilités sont désactivées en test.");
-  if(event.type!==3 || event.data?.component_type!==2) return reply("Interaction inconnue.");
+  if(event.type!==3) return reply("Interaction inconnue.");
+  const user=event.member?.user;
+  if(event.data?.component_type===3) {
+    const match=typeof event.data.custom_id==="string"?event.data.custom_id.match(/^atyom_mvp:([0-9a-f-]{36})$/i):null;
+    const values=event.data.values;
+    if(!match || !uuid(match[1]) || !Array.isArray(values) || values.length!==1 ||
+      typeof values[0]!=="string" || !/^(?:[0-9]|1[0-9]|2[0-2])$/.test(values[0]) ||
+      !snowflake(event.guild_id) || !snowflake(event.channel_id) || !snowflake(event.message?.id) ||
+      !snowflake(user?.id) || user.bot) return reply("Ce vote ne peut pas être enregistré.");
+    try {
+      const {data,error}=await createAdminClient().rpc("record_composition_mvp_vote",{
+        p_poll:match[1],p_guild:event.guild_id,p_channel:event.channel_id,p_message:event.message.id,
+        p_user:user.id,p_choice:Number(values[0]),
+      }).abortSignal(AbortSignal.timeout(1800));
+      if(error) return reply("Impossible d’enregistrer ton vote. Réessaie.");
+      if(!data) return reply("Ce sondage est clos ou indisponible.");
+      const pollId=match[1];
+      after(async()=>{try {await syncMvpPoll(pollId);} catch {console.error("Actualisation Discord du sondage MVP impossible.");}});
+      return reply("Ton vote MVP est enregistré. Tu peux le modifier avant la clôture.");
+    } catch {return reply("Impossible d’enregistrer ton vote. Réessaie.");}
+  }
+  if(event.data?.component_type!==2) return reply("Interaction inconnue.");
   const match=typeof event.data?.custom_id==="string"
     ? event.data.custom_id.match(/^atyom_avail:([0-9a-f-]{36}):(available|maybe|absent)$/i):null;
-  const user=event.member?.user;
   if(!match || !uuid(match[1]) || !snowflake(event.guild_id) || !snowflake(event.channel_id) ||
      !snowflake(event.message?.id) || !snowflake(user?.id) || user.bot)
     return reply("Cette interaction ne peut pas être enregistrée.");
