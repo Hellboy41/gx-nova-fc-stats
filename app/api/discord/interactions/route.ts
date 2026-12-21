@@ -1,6 +1,7 @@
 import { verifyDiscordSignature, snowflake, uuid } from "@/lib/composition/availability-discord";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { after } from "next/server";
+import { syncConfirmedComposition } from "@/lib/composition/confirmation-sync";
 import { syncMvpPoll } from "@/lib/composition/mvp-poll";
 import { syncAvailabilityMessage } from "@/lib/composition/availability-publication";
 export const dynamic="force-dynamic";
@@ -21,6 +22,25 @@ export async function POST(request:Request) {
   if(process.env.VERCEL_ENV==="preview") return reply("Les disponibilités sont désactivées en test.");
   if(event.type!==3) return reply("Interaction inconnue.");
   const user=event.member?.user;
+  if(event.data?.component_type===2 && typeof event.data?.custom_id==="string" &&
+    event.data.custom_id.startsWith("atyom_presence:")) {
+    const match=event.data.custom_id.match(/^atyom_presence:([0-9a-f-]{36}):(confirmed|declined)$/i);
+    if(!match || !uuid(match[1]) || !snowflake(event.guild_id) || !snowflake(event.channel_id) ||
+      !snowflake(event.message?.id) || !snowflake(user?.id) || user.bot) return reply("Réponse invalide.");
+    try {
+      const {data,error}=await createAdminClient().rpc("record_composition_confirmation",{
+        p_token:match[1],p_guild:event.guild_id,p_channel:event.channel_id,p_message:event.message.id,
+        p_user:user.id,p_status:match[2],
+      }).abortSignal(AbortSignal.timeout(1800));
+      if(error) return reply("Impossible d’enregistrer ta réponse. Réessaie.");
+      if(data==="unlinked") return reply("Ton compte Discord doit d’abord être associé à ton joueur par le staff dans la composition.");
+      if(data==="unselected") return reply("Tu ne figures pas dans cette composition.");
+      if(data!=="recorded") return reply("La confirmation de cette session est close ou indisponible.");
+      const token=match[1];
+      after(async()=>{try {await syncConfirmedComposition(token);} catch {console.error("Actualisation Discord de la composition impossible.");}});
+      return reply(match[2]==="confirmed"?"Ta présence est confirmée.":"Ton absence est enregistrée.");
+    } catch {return reply("Impossible d’enregistrer ta réponse. Réessaie.");}
+  }
   if(event.data?.component_type===3) {
     const match=typeof event.data.custom_id==="string"?event.data.custom_id.match(/^atyom_mvp:([0-9a-f-]{36})$/i):null;
     const values=event.data.values;

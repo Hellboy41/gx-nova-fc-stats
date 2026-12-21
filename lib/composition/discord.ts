@@ -4,6 +4,9 @@ import { readSession } from "@/lib/composition/server";
 import { renderCompositionImage } from "@/lib/composition/render";
 import { announcementOf, compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
 import { formatAnnouncement } from "@/lib/composition/announcement";
+import { confirmationButtons } from "@/lib/composition/confirmation";
+import { confirmationHash, readConfirmations } from "@/lib/composition/confirmation-server";
+import { parisDeadline } from "@/lib/composition/availability-discord";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 
 type Channel = { webhook_ciphertext:string|null; delivery_mode:"webhook"|"bot"; guild_id:string; channel_id:string };
@@ -39,13 +42,14 @@ function ready(kind:PublicationKind,data:Composition) {
     throw new Error("Renseigne le bilan collectif avant de publier le débrief.");
 }
 async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,bytes:Uint8Array,
-                    roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,botChannel?:string) {
+                    roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,botChannel?:string,buttons?:ReturnType<typeof confirmationButtons>) {
   const filename=kind+"-"+date+".png";
   const announcement=announcementOf(data);
   const payload={
     content:kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date,
     allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
     ...(!botChannel && method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
+    ...(buttons?{components:buttons}:{}),
     embeds:[{image:{url:"attachment://"+filename}}],
     attachments:[{id:0,filename}],
   };
@@ -68,10 +72,10 @@ async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,by
   return result.id;
 }
 /** Une seule synchronisation par publication à la fois. Les aperçus Vercel restent silencieux. */
-export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:PublicationKind,onlyExisting=false) {
+export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:PublicationKind,onlyExisting=false,confirmationsOnly=false) {
   const admin=createAdminClient();
   const key={roster_id:roster.id,session_date:date,kind};
-  const query=()=>admin.from("team_composition_posts").select("channel_id,webhook_id,message_id,synced_version")
+  const query=()=>admin.from("team_composition_posts").select("channel_id,webhook_id,message_id,synced_version,confirmation_token,confirmation_hash")
     .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).maybeSingle();
   const initial=await query();
   let post=initial.data;
@@ -84,10 +88,15 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
   if(channelError) throw channelError;
   if(!channel) throw new Error("Le salon "+(kind==="composition"?"Compo":"Débrief")+" n’est pas configuré.");
   const config=channel as Channel;
-  const botChannel=config.delivery_mode==="bot"?config.channel_id:undefined;
+  // Les boutons interactifs nécessitent une publication du bot.
+  if(kind==="composition" && (!process.env.DISCORD_BOT_TOKEN ||
+    !/^[0-9a-f]{64}$/i.test(process.env.DISCORD_APPLICATION_PUBLIC_KEY??"")))
+    throw new Error("Configure le bot Discord pour publier les boutons de présence.");
+  const botChannel=(kind==="composition" || config.delivery_mode==="bot")?config.channel_id:undefined;
   const parsed=botChannel?{id:"bot",apiUrl:""}:parseWebhook(decryptWebhook(config.webhook_ciphertext!));
+  const legacyPost=Boolean(post?.message_id && post.webhook_id!==parsed.id);
   if(onlyExisting && post?.message_id && (post.webhook_id!==parsed.id || post.channel_id!==config.channel_id))
-    throw new Error("Le salon a changé. Publie manuellement dans le nouveau salon.");
+    throw new Error("Le mode ou le salon a changé. Publie manuellement la composition avec le bot.");
   const session=await readSession(roster.id,date);
   if(!session) throw new Error("Enregistre d’abord la session.");
   ready(kind,session.payload);
@@ -99,12 +108,17 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     const reread=await query(); if(reread.error || !reread.data) throw new Error("Publication indisponible.");
     post=reread.data;
   }
-  const now=new Date(), until=new Date(now.getTime()+90000).toISOString();
-  const lock=await admin.from("team_composition_posts").update({sync_lock_until:until})
-    .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind)
-    .or("sync_lock_until.is.null,sync_lock_until.lt."+now.toISOString()).select("kind").maybeSingle();
-  if(lock.error) throw lock.error;
-  if(!lock.data) throw new Error("Une synchronisation Discord est en cours. Réessaie dans un instant.");
+  let until="",acquired=false;
+  for(let attempt=0;attempt<(onlyExisting?25:1);attempt++) {
+    const now=new Date();until=new Date(now.getTime()+90000).toISOString();
+    const lock=await admin.from("team_composition_posts").update({sync_lock_until:until})
+      .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind)
+      .or("sync_lock_until.is.null,sync_lock_until.lt."+now.toISOString()).select("kind").maybeSingle();
+    if(lock.error) throw lock.error;
+    if(lock.data){acquired=true;break;}
+    if(onlyExisting) await new Promise(resolve=>setTimeout(resolve,500+Math.floor(Math.random()*400)));
+  }
+  if(!acquired) throw new Error("Une synchronisation Discord est en cours. Réessaie dans un instant.");
   try {
     const latestPost=await query();
     if(latestPost.error || !latestPost.data) throw new Error("Publication indisponible.");
@@ -112,16 +126,26 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     const latestSession=await readSession(roster.id,date);
     if(!latestSession) throw new Error("Session introuvable.");
     ready(kind,latestSession.payload);
-    const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload);
+    const confirmations=kind==="composition"?await readConfirmations(roster.id,date,latestSession.payload):{};
+    const hash=confirmationHash(latestSession.version,confirmations);
+    if(confirmationsOnly && post?.confirmation_hash===hash && post.synced_version===latestSession.version) {
+      const {error}=await admin.from("team_composition_posts").update({sync_lock_until:null})
+        .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).eq("sync_lock_until",until);
+      if(error) throw error;
+      return {skipped:true};
+    }
+    const buttons=kind==="composition"?confirmationButtons(post!.confirmation_token,
+      Date.parse(parisDeadline(date,announcementOf(latestSession.payload).deadlineTime))<=Date.now()):undefined;
+    const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload,confirmations);
     let id=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
-    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload,botChannel);
-    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload,botChannel);
+    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload,botChannel,buttons);
+    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload,botChannel,buttons);
     const {error}=await admin.from("team_composition_posts").update({
       channel_id:config.channel_id,webhook_id:parsed.id,message_id:id,synced_version:latestSession.version,
-      last_error:null,sync_lock_until:null,updated_at:new Date().toISOString(),
+      last_error:null,sync_lock_until:null,confirmation_hash:kind==="composition"?hash:null,updated_at:new Date().toISOString(),
     }).eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).eq("sync_lock_until",until);
     if(error) throw error;
-    return {skipped:false,messageId:id,version:latestSession.version};
+    return {skipped:false,messageId:id,version:latestSession.version,previousMessageRetained:legacyPost};
   } catch(e) {
     await admin.from("team_composition_posts").update({
       sync_lock_until:null,last_error:e instanceof Error?e.message.slice(0,200):"Échec Discord",

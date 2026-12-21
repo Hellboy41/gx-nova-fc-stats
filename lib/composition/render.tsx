@@ -6,6 +6,7 @@ import { compositionFormation, type Composition, type PublicationKind } from "@/
 import { announcementOf } from "@/lib/composition/model";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { Confirmations, ConfirmationStatus } from "@/lib/composition/confirmation";
 
 const ink = "#071422", panel = "#102536", gold = "#facc46", white = "#f4f8fc", muted = "#a9c2d2";
 const safeColor = (v:string,fallback:string) => /^#[0-9a-f]{6}$/i.test(v) ? v : fallback;
@@ -45,6 +46,16 @@ function Lines({x,y,w,lines,size=21,lineHeight=29,color=white}:{
 }) {
   return <>{lines.map((line,i)=><Label key={i} x={x} y={y+i*lineHeight} w={w} h={lineHeight}
     text={line} size={size} color={color} bold={false}/>)}</>;
+}
+function ConfirmationBadge({x,y,status,size=32}:{x:number;y:number;status:ConfirmationStatus;size?:number}) {
+  const positive=status==="confirmed";
+  return <Box x={x} y={y} w={size} h={size}>
+    <svg width={size} height={size} viewBox="0 0 32 32">
+      <circle cx="16" cy="16" r="15" fill={positive?"#16a66b":"#e34d59"} stroke="#ffffff" strokeWidth="2"/>
+      <path d={positive?"M8 16 L13 21 L24 10":"M10 10 L22 22 M22 10 L10 22"}
+        fill="none" stroke="#ffffff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"/>
+    </svg>
+  </Box>;
 }
 function Pitch({data,x,y,w,h,accent}:{data:Composition;x:number;y:number;w:number;h:number;accent:string}) {
   const slots = compositionFormation(data.formation)?.slots ?? [];
@@ -92,7 +103,7 @@ async function logoFor(roster:AtyomRoster) {
     return "data:image/png;base64,"+small.toString("base64");
   } catch { return null; }
 }
-export async function renderCompositionImage(roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition) {
+export async function renderCompositionImage(roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,confirmations:Confirmations={}) {
   const accent=roster.id==="gx-nova-legacy"?"#9b69ff":safeColor(roster.primary_color,"#22d3ee"), logo=await logoFor(roster);
   const slots=compositionFormation(data.formation)!.slots;
   const byId=new Map(data.players.map(p=>[p.id,p]));
@@ -194,13 +205,19 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
             {short(player?.name??"Libre",16)}</Box>
           <Box x={0} y={4} w={48} h={26} background="#56d6ff" radius={6}
             style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:16,fontWeight:700,color:"#071422"}}>{s.slot}</Box>
+          {player&&confirmations[player.id]&&<ConfirmationBadge x={148} y={0} status={confirmations[player.id]}/>}
         </Box>;
       })}
     </Box>
     <Box x={28} y={1246} w={1024} h={182} background="#17152d" border="2px solid #644caa" radius={22}>
       <Label x={22} y={10} w={960} h={35} text="BANC DES REMPLAÇANTS" size={26} color="#b9a2ff"/>
-      <Lines x={22} y={56} w={980} lines={wrap(data.bench.map(id=>byId.get(id)?.name??"").join("  ·  ")||"Aucun remplaçant",62).slice(0,4)} size={24} lineHeight={29}/>
+      {data.bench.length===0&&<Label x={22} y={56} w={980} text="Aucun remplaçant" size={24}/>}
+      {data.bench.map((id,i)=><Box key={id} x={22+(i%3)*330} y={55+Math.floor(i/3)*30} w={320} h={28}>
+        {confirmations[id]&&<ConfirmationBadge x={0} y={1} size={24} status={confirmations[id]}/>}
+        <Label x={confirmations[id]?31:0} y={0} w={285} h={28} text={short(byId.get(id)?.name??"Joueur",23)} size={22}/>
+      </Box>)}
     </Box>
+    <Label x={28} y={1433} w={1000} h={24} text="VERT · PRÉSENCE CONFIRMÉE     ROUGE · ABSENCE CONFIRMÉE" size={17} color="#b9a2ff"/>
   </div>;
   const img=kind==="composition"?poster:<div style={{display:"flex",position:"relative",width,height,backgroundColor:ink,color:white,fontFamily:"sans-serif"}}>
     <Box x={0} y={0} w={width} h={8} background={accent}/>

@@ -2,6 +2,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { compositionAccess, compositionPreview, compositionRosters, json, readPosts, readSession, sameOrigin, sourceComposition } from "@/lib/composition/server";
 import { validSessionDate, validateComposition } from "@/lib/composition/model";
 import { syncCompositionPost, channelSettings } from "@/lib/composition/discord";
+import { readConfirmations } from "@/lib/composition/confirmation-server";
 import { applyAvailability, readAvailability, saveDiscordLinks } from "@/lib/composition/availability-discord";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,8 @@ export async function GET(request:Request) {
     const source=params.get("source")==="1";
     const base=source || !session ? await sourceComposition(auth.roster!,date) : session.payload;
     const {data,changed}=applyAvailability(base,discord.state.responses,discord.links,source?null:session?.updated_at);
-    return json({data,needsSave:changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
+    const confirmations=session?await readConfirmations(rosterId,date,data):{};
+    return json({data,confirmations,needsSave:changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
       channels:settings.channels,botConfigured:settings.botConfigured,canWrite:auth.profile!.role!=="viewer",
       canConfigure:auth.profile!.role==="admin" && auth.profile!.accessScope==="structure"});
   } catch(e) {
