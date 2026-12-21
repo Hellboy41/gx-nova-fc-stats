@@ -39,3 +39,9 @@ La composition de l’instance historique utilise le logo AY NOVA et une affiche
 7. À la première réponse, associer le compte Discord au joueur existant ou créer un invité, puis enregistrer. Les associations sont réutilisées pour les sessions suivantes. Les réponses des joueurs associés sont reprises au chargement et vérifiées périodiquement. Enregistrer pour conserver les changements.
 
 Les routes d’interaction vérifient la signature Discord et le salon, le serveur, le message et l’heure de clôture de la collecte. Les réponses sont personnelles et les comptes sont identifiés par leur ID Discord. En aperçu Vercel, aucune collecte ni publication réelle n’est effectuée.
+
+## Sélection directe des salons avec le bot
+
+Après installation d’ATYOM Club Bot et configuration des deux variables Discord, un administrateur ouvre Salons Discord puis Afficher les serveurs Discord. Il choisit le serveur et trois salons texte distincts, puis enregistre. Les publications utilisent alors le bot. Les webhooks restent disponibles comme autre mode de publication.
+
+Le bot doit pouvoir voir les salons, envoyer des messages et joindre des fichiers. Les intégrations de liens sont nécessaires pour afficher les images dans les messages. La mention @everyone dépend aussi des permissions du bot dans le salon. Une modification de mode ou de salon nécessite une publication manuelle pour créer le nouveau message.

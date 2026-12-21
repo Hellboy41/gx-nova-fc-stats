@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, Download, Eye, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
+import { DiscordBotChannels } from "@/components/composition/DiscordBotChannels";
 import {
   AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
   type Availability, type Composition, type CompositionPlayer, type PublicationKind,
@@ -583,7 +584,11 @@ export function CompositionWorkspace() {
         </div>}
         {tab==="settings"&&canConfigure&&<section className={card}>
           <h2 className="text-lg font-black">Salons Discord de {roster.name}</h2>
-          <p className="mt-1 text-sm text-slate-400">Collez les webhooks des salons correspondants. Les adresses sont chiffrées côté serveur.</p>
+          {botConfigured&&!previewMode&&<DiscordBotChannels key={rosterId} rosterId={rosterId} onSaved={async()=>{
+            const r=await requestJson("/api/composition"+params()) as SessionResponse;
+            setChannels(r.channels??[]);setDiscordAvailability(r.discordAvailability??null);
+          }}/>}
+          <p className="mt-4 text-sm text-slate-400">Vous pouvez aussi utiliser les webhooks des salons. Les adresses sont chiffrées côté serveur.</p>
           {(["composition","debrief"] as const).map(kind=><form key={kind} className="mt-4 space-y-2" onSubmit={e=>{e.preventDefault();void configure(kind);}}>
             <label><span className={label}>{kind==="composition"?"Salon Compo":"Salon Débrief"} · {channels.some(c=>c.kind===kind)?"Configuré":"À configurer"}</span>
               <input type="password" autoComplete="off" className={field} required placeholder="https://discord.com/api/webhooks/…"
@@ -596,7 +601,7 @@ export function CompositionWorkspace() {
                 onChange={e=>setAvailabilityChannel(e.target.value)}/></label>
             <button className={button} disabled={busy||!/^\d{15,24}$/.test(availabilityChannel.trim())}>Enregistrer le salon</button>
           </form>
-          <p className="mt-4 text-xs text-slate-500">La recherche de membres utilise le serveur Discord du webhook Compo et la variable serveur DISCORD_BOT_TOKEN. Changer de webhook crée une nouvelle publication lors du prochain envoi.</p>
+          <p className="mt-4 text-xs text-slate-500">La recherche de membres utilise le serveur du salon Compo. Pour publier avec le bot, autorisez Voir le salon, Envoyer des messages, Joindre des fichiers et Intégrer des liens dans les salons concernés.</p>
         </section>}
       </>}
     </div>
