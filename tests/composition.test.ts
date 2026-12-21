@@ -82,3 +82,41 @@ test("les réponses sont associées par identifiant Discord",()=>{
   const old=applyAvailability(data,responses,{[id]:data.players[1].id},"2026-12-21T13:00:00Z");
   assert.equal(old.data.availability[data.players[1].id],undefined);
 });
+
+import { availabilityEmbed } from "@/lib/composition/availability-message";
+
+test("la collecte Discord affiche les trois listes, leurs effectifs et protège les pseudos",()=>{
+  const responses=[
+    {discordId:"1",name:"Zoé",status:"available" as const,updatedAt:"2026-12-21T12:00:00Z"},
+    {discordId:"2",name:"Alex @everyone **",status:"available" as const,updatedAt:"2026-12-21T12:00:00Z"},
+    {discordId:"3",name:"Cam",status:"maybe" as const,updatedAt:"2026-12-21T12:00:00Z"},
+  ];
+  const embed=availabilityEmbed({team:"AY NOVA",competition:"VPG",meetingAt:"2026-12-21T19:50:00Z",
+    closesAt:"2026-12-21T18:00:00Z",responses});
+  assert.equal(embed.fields[0].name,"✅ Disponibles (2)");
+  assert.match(embed.fields[0].value,/@\u200beveryone/);
+  assert.match(embed.fields[0].value,/\\\*/);
+  assert.equal(embed.fields[1].value,"Aucune réponse");
+  assert.equal(embed.fields[2].name,"❔ Incertains (1)");
+  const many=Array.from({length:200},(_,i)=>({...responses[0],discordId:String(i),name:"Joueur "+String(i).padStart(3,"0")+" x".repeat(12)}));
+  const large=availabilityEmbed({team:"AY NOVA",competition:"VPG",meetingAt:"2026-12-21T19:50:00Z",
+    closesAt:"2026-12-21T18:00:00Z",responses:many});
+  assert.equal(large.fields[0].name,"✅ Disponibles (200)");
+  assert.ok(large.fields[0].value.length<=1024);
+  assert.match(large.fields[0].value,/autres$/);
+});
+
+test("les notes des remplaçants sont validées et intégrées au PNG",async()=>{
+  const data=fixture();
+  data.players.push({id:"test:bench",name:"Remplaçant",number:12});
+  data.bench=["test:bench"];
+  data.debrief.benchRatings={"test:bench":{rating:7.5,comment:"Entrée efficace."}};
+  assert.ok(validateComposition(data));
+  assert.equal(validateComposition({...data,debrief:{...data.debrief,benchRatings:{
+    "test:bench":{rating:7.3,comment:""},
+  }}}),null);
+  assert.equal(validateComposition({...data,bench:[]}),null);
+  const bytes=await renderCompositionImage(roster,"2026-12-21","debrief",data);
+  const base=await renderCompositionImage(roster,"2026-12-21","debrief",fixture());
+  assert.notDeepEqual(bytes,base);
+});

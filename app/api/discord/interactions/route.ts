@@ -1,7 +1,10 @@
 import { verifyDiscordSignature, snowflake, uuid } from "@/lib/composition/availability-discord";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { after } from "next/server";
+import { syncAvailabilityMessage } from "@/lib/composition/availability-publication";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
+export const maxDuration=60;
 const reply=(content:string)=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 export async function POST(request:Request) {
   const size=Number(request.headers.get("content-length")||0);
@@ -31,6 +34,11 @@ export async function POST(request:Request) {
     }).abortSignal(AbortSignal.timeout(1800));
     if(error) return reply("Impossible d’enregistrer ta réponse pour le moment. Réessaie.");
     if(!data) return reply("Cette collecte est close ou indisponible.");
+    const requestId=match[1];
+    after(async()=>{
+      try { await syncAvailabilityMessage(requestId); }
+      catch { console.error("Actualisation Discord des disponibilités impossible."); }
+    });
     const label=match[2]==="available"?"disponible":match[2]==="maybe"?"incertain":"absent";
     return reply("Ta disponibilité est enregistrée · "+label+". Tu peux la modifier avant la clôture.");
   } catch { return reply("Impossible d’enregistrer ta réponse pour le moment. Réessaie."); }

@@ -35,6 +35,11 @@ export async function updateSession(
 ) {
   const pathname = request.nextUrl.pathname;
 
+  if (pathname === "/api/discord/availability-banner") {
+    if (request.method !== "GET") return new Response(null, {status:405});
+    return NextResponse.next();
+  }
+
   // Discord signe cette route publique. La signature est vérifiée dans le handler.
   if (pathname === "/api/discord/interactions") {
     if (request.method !== "POST") return new Response(null, {status:405});

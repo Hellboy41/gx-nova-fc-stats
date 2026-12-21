@@ -74,6 +74,9 @@ export async function saveDiscordLinks(rosterId:string,data:Composition) {
   const {error}=await createAdminClient().from("team_discord_player_links").upsert(links,{onConflict:"roster_id,discord_id"});
   if(error) throw new Error("Association Discord impossible. Vérifie que chaque compte correspond à un seul joueur.");
 }
+export class DiscordRateLimitError extends Error {
+  constructor(public readonly retryAfterMs:number) { super("Limite temporaire Discord."); }
+}
 export async function botRequest(endpoint:string,method:"GET"|"POST"|"PATCH",body?:unknown) {
   const token=process.env.DISCORD_BOT_TOKEN;
   if(!token) throw new Error("Le bot Discord n’est pas configuré.");
@@ -81,6 +84,11 @@ export async function botRequest(endpoint:string,method:"GET"|"POST"|"PATCH",bod
     method,headers:{Authorization:"Bot "+token,...(body?{"Content-Type":"application/json"}:{})},
     ...(body?{body:JSON.stringify(body)}:{}),cache:"no-store",signal:AbortSignal.timeout(10000),
   });
+  if(response.status===429) {
+    const details=await response.json().catch(()=>({}));
+    const seconds=Number(details.retry_after);
+    throw new DiscordRateLimitError(Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds*1000):1000);
+  }
   if(!response.ok) throw new Error("Discord refuse l’opération (HTTP "+response.status+"). Vérifie les droits du bot.");
   return response.status===204?null:await response.json();
 }

@@ -26,7 +26,7 @@ export type CompositionPlayer = { id: string; name: string; number: number | nul
 export type Rating = { rating: number | null; comment: string };
 export type Debrief = {
   summary: string; staff: string; strengths: string; improvements: string;
-  ratings: Record<string, Rating>; bestSlot: string;
+  ratings: Record<string, Rating>; benchRatings?: Record<string, Rating>; bestSlot: string;
 };
 export type Composition = {
   formation: string; players: CompositionPlayer[]; assignments: Record<string, string>;
@@ -36,7 +36,7 @@ export type Composition = {
 export const announcementOf = (data:Composition) => data.announcement ?? defaultAnnouncement();
 export type PublicationKind = "composition" | "debrief";
 export const emptyDebrief = (): Debrief => ({
-  summary: "", staff: "", strengths: "", improvements: "", ratings: {}, bestSlot: "",
+  summary: "", staff: "", strengths: "", improvements: "", ratings: {}, benchRatings: {}, bestSlot: "",
 });
 export const normalizeName = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/\s+/g," ");
 export function validSessionDate(s: unknown): s is string {
@@ -107,7 +107,18 @@ export function validateComposition(raw: unknown): Composition | null {
         Number.isFinite(r.rating) && r.rating >= 0 && r.rating <= 10 && Number.isInteger(r.rating * 2)))) return null;
     ratings[slot] = { rating:r.rating as number | null, comment };
   }
+  const benchRatings: Record<string,Rating> = {};
+  if (d.benchRatings !== undefined) {
+    if (!d.benchRatings || typeof d.benchRatings !== "object" || Array.isArray(d.benchRatings)) return null;
+    for (const [id,rawRating] of Object.entries(d.benchRatings)) {
+      if (!bench.includes(id) || !rawRating || typeof rawRating !== "object") return null;
+      const r=rawRating as Record<string,unknown>, comment=clean(r.comment,240);
+      if (comment === null || !(r.rating === null || (typeof r.rating === "number" &&
+          Number.isFinite(r.rating) && r.rating >= 0 && r.rating <= 10 && Number.isInteger(r.rating*2)))) return null;
+      benchRatings[id]={rating:r.rating as number|null,comment};
+    }
+  }
   return { formation:b.formation, players, assignments, bench, availability, announcement,
     debrief:{ summary:texts[0]!, staff:texts[1]!, strengths:texts[2]!, improvements:texts[3]!,
-      ratings, bestSlot:d.bestSlot } };
+      ratings, benchRatings, bestSlot:d.bestSlot } };
 }

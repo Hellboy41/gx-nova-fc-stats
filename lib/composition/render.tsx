@@ -101,10 +101,15 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
   const label=roster.id==="gx-nova-legacy" ? "L’ŒIL DE NØVA" : "DÉBRIEF DE SESSION";
   const width=kind==="composition"?1080:1600;
   let height=kind==="composition"?1460:1200;
-  const rows=slots.map(s=>{
-    const p=byId.get(data.assignments[s.slot]), r=data.debrief.ratings[s.slot];
-    const lines=wrap(r?.comment || "Appréciation non renseignée.",67);
-    return {slot:s.slot,player:p,rating:r?.rating ?? null,lines,height:Math.max(65,lines.length*23+22)};
+  const ratingRows=[
+    ...slots.map(s=>({key:s.slot,slot:s.slot,player:byId.get(data.assignments[s.slot]),rating:data.debrief.ratings[s.slot]})),
+    ...data.bench.filter(id=>data.debrief.benchRatings?.[id] &&
+      (data.debrief.benchRatings[id].rating!=null || data.debrief.benchRatings[id].comment))
+      .map(id=>({key:"bench:"+id,slot:"REM",player:byId.get(id),rating:data.debrief.benchRatings?.[id]})),
+  ];
+  const rows=ratingRows.map(r=>{
+    const lines=wrap(r.rating?.comment || "Appréciation non renseignée.",67);
+    return {key:r.key,slot:r.slot,player:r.player,rating:r.rating?.rating ?? null,lines,height:Math.max(65,lines.length*23+22)};
   });
   const rowTotal=rows.reduce((n,r)=>n+r.height+4,0);
   const sections=[["BILAN COLLECTIF",data.debrief.summary],["MESSAGE DU STAFF",data.debrief.staff]] as const;
@@ -125,7 +130,7 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
   });
   const rowUI=rows.map((r)=>{
     const y=rowY;rowY+=r.height+4;
-    return <Box key={r.slot} x={550} y={y} w={1010} h={r.height} background={panel} radius={8}>
+    return <Box key={r.key} x={550} y={y} w={1010} h={r.height} background={panel} radius={8}>
       <Label x={9} y={8} w={65} h={34} text={r.slot} size={17} color={accent}/>
       <Label x={76} y={8} w={156} h={34} text={short(r.player?.name ?? "Libre",14)} size={18}/>
       <Box x={234} y={10} w={55} h={34} background={tone(r.rating)} radius={7}

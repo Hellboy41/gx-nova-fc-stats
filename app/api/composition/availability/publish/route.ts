@@ -1,6 +1,7 @@
 import { compositionAccess, compositionPreview, json, readSession, sameOrigin } from "@/lib/composition/server";
 import { validSessionDate, announcementOf } from "@/lib/composition/model";
-import { availabilityButtons, botRequest, parisDeadline } from "@/lib/composition/availability-discord";
+import { botRequest, parisDeadline } from "@/lib/composition/availability-discord";
+import { availabilityPayload } from "@/lib/composition/availability-publication";
 import { createAdminClient } from "@/lib/supabase/admin";
 export const dynamic="force-dynamic";
 export const maxDuration=30;
@@ -40,10 +41,7 @@ export async function POST(request:Request) {
     if(lock.error) throw lock.error;
     if(!lock.data) return json({error:"Une publication est déjà en cours. Réessaie."},409);
     lockedId=row.id;
-    const day=b.date.slice(8,10)+"/"+b.date.slice(5,7);
-    const name=auth.roster!.id==="gx-nova-legacy"?"AY NOVA":auth.roster!.name;
-    const content="**Disponibilités · "+name+" · "+day+"**\nChoisissez votre statut pour cette session. Vous pouvez le modifier avant <t:"+Math.floor(Date.parse(closes)/1000)+":F>.";
-    const payload={content,components:availabilityButtons(row.id),allowed_mentions:{parse:[]}};
+    const {payload,hash}=await availabilityPayload(row.id,closes);
     let messageId=row.message_id as string|null;
     if(messageId) await botRequest("/channels/"+channel.channel_id+"/messages/"+messageId,"PATCH",payload);
     else {
@@ -51,7 +49,7 @@ export async function POST(request:Request) {
       if(!sent?.id) throw new Error("Discord n’a pas confirmé le message.");
       messageId=sent.id;
     }
-    const updated=await db.from("team_availability_requests").update({message_id:messageId,closes_at:closes,is_open:true})
+    const updated=await db.from("team_availability_requests").update({message_id:messageId,closes_at:closes,is_open:true,rendered_payload_hash:hash})
       .eq("id",row.id).eq("publish_lock_until",lockTime);
     if(updated.error) throw updated.error;
     return json({success:true});

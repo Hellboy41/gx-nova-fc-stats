@@ -6,7 +6,7 @@ import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import { DiscordBotChannels } from "@/components/composition/DiscordBotChannels";
 import {
   AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
-  type Availability, type Composition, type CompositionPlayer, type PublicationKind,
+  type Availability, type Composition, type CompositionPlayer, type PublicationKind, type Rating,
 } from "@/lib/composition/model";
 import { formatAnnouncement, type Announcement } from "@/lib/composition/announcement";
 
@@ -57,7 +57,20 @@ function mergeSource(current:Composition,source:Composition,replace:boolean):Com
   const used=new Set(Object.values(assignments));
   const bench=source.bench.flatMap(id=>{const target=map.get(id);return target&&!used.has(target)?[target]:[];}).slice(0,12);
   return {...current,players,availability,formation:source.formation,assignments,bench,
-    debrief:{...current.debrief,ratings:{},bestSlot:""}};
+    debrief:{...current.debrief,ratings:{},benchRatings:{},bestSlot:""}};
+}
+function PlayerRating({name,position,value,disabled,onChange}:{
+  name:string;position:string;value?:Rating;disabled:boolean;onChange:(patch:Partial<Rating>)=>void;
+}) {
+  return <div className="grid gap-2 rounded-xl border border-white/10 bg-black/15 p-3 sm:grid-cols-[minmax(120px,1fr)_110px_minmax(0,3fr)] sm:items-start">
+    <p className="pt-2 text-sm font-bold"><span className="mr-2 text-xs text-yellow-400">{position}</span>{name}</p>
+    <label><span className={label}>Note /10</span><select className={field} disabled={disabled}
+      value={value?.rating??""} onChange={e=>onChange({rating:e.target.value===""?null:Number(e.target.value)})}>
+      <option value="">À noter</option>{Array.from({length:21},(_,i)=><option key={i} value={i/2}>{(i/2).toFixed(1).replace(".",",")}</option>)}
+    </select></label>
+    <label><span className={label}>Appréciation</span><textarea className={field} rows={2} maxLength={240}
+      disabled={disabled} value={value?.comment??""} onChange={e=>onChange({comment:e.target.value})}/></label>
+  </div>;
 }
 export function CompositionWorkspace() {
   const [rosters,setRosters]=useState<Roster[]>([]);
@@ -180,7 +193,8 @@ export function CompositionWorkspace() {
       const at=bench.indexOf(id);
       if(at>=0){if(previous)bench[at]=previous;else bench.splice(at,1);}
       const ratings={...old.debrief.ratings};delete ratings[slot];
-      return {...old,assignments,bench,debrief:{...old.debrief,ratings,
+      const benchRatings={...old.debrief.benchRatings};delete benchRatings[id];delete benchRatings[previous];
+      return {...old,assignments,bench,debrief:{...old.debrief,ratings,benchRatings,
         bestSlot:old.debrief.bestSlot===slot?"":old.debrief.bestSlot}};
     });
     setSelectedSlot(slot);
@@ -194,7 +208,7 @@ export function CompositionWorkspace() {
         if(valid.has(slot))assignments[slot]=id;else removed.push(id);
       }
       return {...old,formation:name,assignments,bench:[...old.bench,...removed].slice(0,12),
-        debrief:{...old.debrief,ratings:{},bestSlot:""}};
+        debrief:{...old.debrief,ratings:{},benchRatings:{},bestSlot:""}};
     });
     setSelectedSlot("GK");
   }
@@ -362,6 +376,10 @@ export function CompositionWorkspace() {
     change(old=>({...old,debrief:{...old.debrief,ratings:{...old.debrief.ratings,
       [slot]:{rating:old.debrief.ratings[slot]?.rating??null,comment:old.debrief.ratings[slot]?.comment??"",...patch}}}}));
   }
+  function editBenchRating(id:string,patch:Partial<Rating>) {
+    change(old=>({...old,debrief:{...old.debrief,benchRatings:{...old.debrief.benchRatings,
+      [id]:{rating:old.debrief.benchRatings?.[id]?.rating??null,comment:old.debrief.benchRatings?.[id]?.comment??"",...patch}}}}));
+  }
   const validCount=slots.filter(s=>draft?.assignments[s.slot]).length;
   function publicationActions(kind:PublicationKind) {
     const post=posts.find(p=>p.kind===kind);
@@ -454,7 +472,10 @@ export function CompositionWorkspace() {
                     if(!used.has(benchChoice))change(old=>({...old,bench:[...old.bench,benchChoice]}));setBenchChoice("");
                   }}>Ajouter</button></div>}
                 <ul className="mt-3 space-y-2">{draft.bench.map(id=><li key={id} className="flex items-center justify-between rounded-lg bg-black/20 px-3 py-2 text-sm">
-                  {byId.get(id)?.name??"Joueur"}{canWrite&&<button className="text-xs text-rose-300" onClick={()=>change(old=>({...old,bench:old.bench.filter(x=>x!==id)}))}>Retirer</button>}</li>)}</ul>
+                  {byId.get(id)?.name??"Joueur"}{canWrite&&<button className="text-xs text-rose-300" onClick={()=>change(old=>{
+                    const benchRatings={...old.debrief.benchRatings};delete benchRatings[id];
+                    return {...old,bench:old.bench.filter(x=>x!==id),debrief:{...old.debrief,benchRatings}};
+                  })}>Retirer</button>}</li>)}</ul>
               </section>
               <section className={card}><h2 className="text-lg font-black">Publication Compo</h2>
                 <div className="mt-3">{publicationActions("composition")}</div></section>
@@ -568,17 +589,19 @@ export function CompositionWorkspace() {
                   {byId.get(draft.assignments[s.slot])?.name} · {s.slot}</option>)}</select></label>
           </section>
           <section className={card}>
-            <h2 className="text-lg font-black">Appréciations individuelles</h2>
-            <div className="mt-3 space-y-3">{slots.filter(s=>draft.assignments[s.slot]).map(s=><div key={s.slot}
-              className="grid gap-2 rounded-xl border border-white/10 bg-black/15 p-3 sm:grid-cols-[minmax(120px,1fr)_90px_minmax(0,3fr)] sm:items-start">
-              <p className="pt-2 text-sm font-bold"><span className="mr-2 text-xs text-yellow-400">{s.slot}</span>{byId.get(draft.assignments[s.slot])?.name}</p>
-              <label><span className={label}>Note /10</span><input type="number" className={field} min={0} max={10} step={0.5}
-                disabled={!canWrite||busy} value={draft.debrief.ratings[s.slot]?.rating??""}
-                onChange={e=>{const value=e.target.value===""?null:Number(e.target.value);if(value===null||(value>=0&&value<=10&&Number.isInteger(value*2)))editRating(s.slot,{rating:value});}}/></label>
-              <label><span className={label}>Appréciation</span><textarea className={field} rows={2} maxLength={240} disabled={!canWrite||busy}
-                value={draft.debrief.ratings[s.slot]?.comment??""} onChange={e=>editRating(s.slot,{comment:e.target.value})}/></label>
-            </div>)}</div>
+            <h2 className="text-lg font-black">Notes et appréciations des joueurs</h2>
+            <p className="mt-1 text-sm text-slate-400">Les notes sur 10 apparaissent sur le terrain et dans le tableau du débrief publié sur Discord.</p>
+            <p className="mt-2 text-xs font-bold text-yellow-400">{slots.filter(s=>draft.assignments[s.slot] && draft.debrief.ratings[s.slot]?.rating!=null).length} / {validCount} titulaires notés</p>
+            <div className="mt-3 space-y-3">{slots.filter(s=>draft.assignments[s.slot]).map(s=><PlayerRating
+              key={s.slot} name={byId.get(draft.assignments[s.slot])?.name??"Joueur"} position={s.slot}
+              value={draft.debrief.ratings[s.slot]} disabled={!canWrite||busy}
+              onChange={patch=>editRating(s.slot,patch)}/>)}</div>
             {!validCount&&<p className="mt-3 text-sm text-slate-400">Ajoutez d’abord les titulaires dans la composition.</p>}
+            {draft.bench.length>0&&<><h3 className="mt-5 text-sm font-bold text-slate-300">Remplaçants</h3>
+              <div className="mt-3 space-y-3">{draft.bench.map(id=><PlayerRating key={id}
+                name={byId.get(id)?.name??"Joueur"} position="REM"
+                value={draft.debrief.benchRatings?.[id]} disabled={!canWrite||busy}
+                onChange={patch=>editBenchRating(id,patch)}/>)}</div></>}
           </section>
           <section className={card}><h2 className="mb-3 text-lg font-black">Publication Débrief</h2>{publicationActions("debrief")}</section>
         </div>}
