@@ -14,7 +14,7 @@ import {
   AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
   type Availability, type Composition, type CompositionPlayer, type PublicationKind, type Rating,
 } from "@/lib/composition/model";
-import { formatAnnouncement, type Announcement } from "@/lib/composition/announcement";
+import { formatAnnouncement, messageTemplateOf, validateAnnouncement, type Announcement } from "@/lib/composition/announcement";
 
 type Roster={id:string;name:string;primary:string;secondary:string};
 type Post={kind:PublicationKind;message_id:string|null;synced_version:number;last_error:string|null};
@@ -22,7 +22,7 @@ type Channel={kind:PublicationKind;channel_id:string;guild_id:string};
 type DiscordAvailability={configured:boolean;botReady:boolean;requestId:string|null;messageId:string|null;
   closesAt:string|null;revision:string;responses:{discordId:string;name:string;status:Exclude<Availability,"unknown">;updatedAt:string}[]};
 type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
-  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability;confirmations?:Confirmations};
+  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability;confirmations?:Confirmations;publicationDefault?:Announcement};
 type Member={id:string;name:string};
 type Tab="lineup"|"availability"|"debrief"|"mvp"|"settings";
 const availabilityLabels:Record<Availability,string>={
@@ -83,6 +83,8 @@ export function CompositionWorkspace() {
   const [homePath,setHomePath]=useState("/");
   const [sessions,setSessions]=useState<SessionListItem[]>([]);
   const [confirmations,setConfirmations]=useState<Confirmations>({});
+  const [publicationDefault,setPublicationDefault]=useState<Announcement|null>(null);
+  const [publicationFeedback,setPublicationFeedback]=useState<{text:string;error:boolean}|null>(null);
   const [sessionsError,setSessionsError]=useState("");
   const [sessionActionNotice,setSessionActionNotice]=useState("");
   const [sessionActionError,setSessionActionError]=useState("");
@@ -183,7 +185,7 @@ export function CompositionWorkspace() {
     const token=++generation.current;
     setLoading(true);setError("");setMessage("");setRemoteChanged(false);setDraft(null);
     setMembers([]);setSearch("");setManualName("");setManualNumber("");setBenchChoice("");setEditingGuest(null);
-    setDiscordAvailability(null);setDiscordUpdated(false);setResponseLinks({});setConfirmations({});
+    setDiscordAvailability(null);setDiscordUpdated(false);setResponseLinks({});setConfirmations({});setPublicationDefault(null);setPublicationFeedback(null);
     try {
       const result=await requestJson("/api/composition"+params()) as SessionResponse;
       if(token!==generation.current)return;
@@ -199,6 +201,7 @@ export function CompositionWorkspace() {
       setDraft(data);setSaved(result.needsSave?"":JSON.stringify(data));setVersion(loadedVersion);
       setPosts(result.posts??[]);setChannels(result.channels??[]);
       setDiscordAvailability(result.discordAvailability??null);setConfirmations(result.confirmations??{});
+      setPublicationDefault(result.publicationDefault??null);
       setCanWrite(result.canWrite);setCanConfigure(result.canConfigure);setBotConfigured(result.botConfigured);
       setSelectedSlot("GK");
     } catch(e){if(token===generation.current)setError(errorText(e));}
@@ -219,6 +222,7 @@ export function CompositionWorkspace() {
         const responsesChanged=r.discordAvailability?.revision!==discordAvailability?.revision;
         if(r.discordAvailability) setDiscordAvailability(r.discordAvailability);
         setConfirmations(r.confirmations??{});
+        if(r.publicationDefault) setPublicationDefault(r.publicationDefault);
         if(r.version===version&&!responsesChanged)return;
         if(dirty){
           if(r.version!==version) setRemoteChanged(true);
@@ -316,6 +320,9 @@ export function CompositionWorkspace() {
   }
   async function save() {
     if(!draft||!canWrite)return;
+    if(!validateAnnouncement(announcementOf(draft))) {
+      setError("Vérifie le texte de publication, les heures et la limite de 2 000 caractères sur Discord.");return;
+    }
     setBusy(true);setError("");setMessage("");
     try{
       if(previewMode) {
@@ -423,7 +430,24 @@ export function CompositionWorkspace() {
     change(old=>({...old,debrief:{...old.debrief,[fieldName]:value}}));
   }
   function editAnnouncement<K extends keyof Announcement>(key:K,value:Announcement[K]) {
+    setPublicationFeedback(null);
     change(old=>({...old,announcement:{...announcementOf(old),[key]:value}}));
+  }
+  async function savePublicationDefault() {
+    if(!draft||!canWrite||previewMode)return;
+    const announcement=validateAnnouncement(announcementOf(draft));
+    if(!announcement){setPublicationFeedback({text:"Vérifie le texte et les paramètres avant d’enregistrer le modèle.",error:true});return;}
+    setBusy(true);setError("");setMessage("");setPublicationFeedback(null);
+    try {
+      const r=await requestJson("/api/composition/publication-default",sendJson("POST",{rosterId,announcement}));
+      setPublicationDefault(r.announcement);setPublicationFeedback({text:"Modèle enregistré pour les prochaines compositions de cette équipe.",error:false});
+    } catch(e){setPublicationFeedback({text:errorText(e),error:true});}finally{setBusy(false);}
+  }
+  function applyPublicationDefault() {
+    if(!publicationDefault||!canWrite)return;
+    if(!window.confirm("Remplacer le texte et les paramètres de publication de cette session par le modèle de l’équipe ?"))return;
+    change(old=>({...old,announcement:publicationDefault}));
+    setPublicationFeedback({text:"Modèle appliqué au brouillon. Enregistre la session pour le conserver.",error:false});
   }
   function editRating(slot:string,patch:{rating?:number|null;comment?:string}) {
     change(old=>({...old,debrief:{...old.debrief,ratings:{...old.debrief.ratings,
@@ -598,8 +622,31 @@ export function CompositionWorkspace() {
                 onChange={e=>editAnnouncement("instructionsUrl",e.target.value.trim())}/></label>
             <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={announcementOf(draft).mentionEveryone}
               disabled={!canWrite||busy} onChange={e=>editAnnouncement("mentionEveryone",e.target.checked)}/> Mentionner @everyone à la première publication</label>
+            <label className="mt-4 block"><span className={label}>Texte du message Discord</span>
+              <textarea className={field+" min-h-64 resize-y font-mono"} rows={12} maxLength={2000}
+                disabled={!canWrite||busy} value={messageTemplateOf(announcementOf(draft))}
+                onChange={e=>editAnnouncement("messageTemplate",e.target.value)}/></label>
+            <p className="mt-2 text-xs leading-relaxed text-slate-400">
+              Tu peux modifier librement le texte. Les variables <code>{"{date}"}</code>, <code>{"{heure_rdv}"}</code>,{" "}
+              <code>{"{heure_limite}"}</code>, <code>{"{competition}"}</code>, <code>{"{formation}"}</code> et{" "}
+              <code>{"{consignes}"}</code> seront remplacées à chaque publication.{" "}
+              <code>{"{lien_consignes}"}</code> insère uniquement le lien. @everyone est ajouté selon la case ci-dessus.
+            </p>
+            <p className="mt-1 text-xs text-slate-400">{formatAnnouncement(date,draft.formation,announcementOf(draft)).length} / 2 000 caractères après remplacement</p>
+            {!validateAnnouncement(announcementOf(draft))&&<p role="alert" className="mt-2 text-sm text-rose-300">
+              Vérifie les paramètres et le texte. Le message Discord doit contenir au maximum 2 000 caractères après remplacement des variables.</p>}
+            {canWrite&&<div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className={button} disabled={busy||!publicationDefault}
+                onClick={applyPublicationDefault}><RefreshCw size={16}/> Appliquer le modèle de l’équipe</button>
+              {!previewMode&&<button type="button" className={primary}
+                disabled={busy||!validateAnnouncement(announcementOf(draft))}
+                onClick={()=>void savePublicationDefault()}><Save size={16}/> Enregistrer comme modèle de l’équipe</button>}
+            </div>}
+            <p className="mt-2 text-xs text-slate-400">Le modèle conserve le texte, les heures, la compétition, le lien et la mention pour les nouvelles sessions de cette équipe.</p>
+            {publicationFeedback&&<p role={publicationFeedback.error?"alert":"status"}
+              className={"mt-2 text-sm "+(publicationFeedback.error?"text-rose-300":"text-emerald-300")}>{publicationFeedback.text}</p>}
             <details className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
-              <summary className="cursor-pointer text-sm font-bold">Voir le texte Discord</summary>
+              <summary className="cursor-pointer text-sm font-bold">Aperçu du texte Discord</summary>
               <pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-slate-200">{formatAnnouncement(date,draft.formation,announcementOf(draft))}</pre>
             </details>
           </section>

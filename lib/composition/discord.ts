@@ -45,8 +45,10 @@ async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,by
                     roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,botChannel?:string,buttons?:ReturnType<typeof confirmationButtons>) {
   const filename=kind+"-"+date+".png";
   const announcement=announcementOf(data);
+  const content=kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date;
+  if(content.length>2000) throw new Error("Le texte de publication dépasse la limite de 2 000 caractères de Discord.");
   const payload={
-    content:kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date,
+    content,
     allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
     ...(!botChannel && method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
     ...(buttons?{components:buttons}:{}),

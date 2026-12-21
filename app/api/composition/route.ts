@@ -3,6 +3,7 @@ import { compositionAccess, compositionPreview, compositionRosters, json, readPo
 import { validSessionDate, validateComposition } from "@/lib/composition/model";
 import { syncCompositionPost, channelSettings } from "@/lib/composition/discord";
 import { readConfirmations } from "@/lib/composition/confirmation-server";
+import { builtInPublicationDefault, readPublicationDefault } from "@/lib/composition/announcement-server";
 import { applyAvailability, readAvailability, saveDiscordLinks } from "@/lib/composition/availability-discord";
 
 export const dynamic = "force-dynamic";
@@ -22,18 +23,19 @@ export async function GET(request:Request) {
     if(auth.error) return auth.error;
     if(compositionPreview()) {
       const data=await sourceComposition(auth.roster!,date,true);
-      return json({data,version:0,posts:[],channels:[],botConfigured:false,
+      return json({data,publicationDefault:builtInPublicationDefault(rosterId),version:0,posts:[],channels:[],botConfigured:false,
         canWrite:auth.profile!.role!=="viewer",canConfigure:false,
         previewMode:true,previewOwner:auth.profile!.userId});
     }
-    const [session,posts,settings,discord]=await Promise.all([
-      readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),readAvailability(rosterId,date),
+    const [session,posts,settings,discord,publicationDefault]=await Promise.all([
+      readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),readAvailability(rosterId,date),readPublicationDefault(rosterId),
     ]);
     const source=params.get("source")==="1";
-    const base=source || !session ? await sourceComposition(auth.roster!,date) : session.payload;
+    const original=source || !session ? await sourceComposition(auth.roster!,date) : session.payload;
+    const base=source || !session ? {...original,announcement:publicationDefault} : original;
     const {data,changed}=applyAvailability(base,discord.state.responses,discord.links,source?null:session?.updated_at);
     const confirmations=session?await readConfirmations(rosterId,date,data):{};
-    return json({data,confirmations,needsSave:changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
+    return json({data,publicationDefault,confirmations,needsSave:changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
       channels:settings.channels,botConfigured:settings.botConfigured,canWrite:auth.profile!.role!=="viewer",
       canConfigure:auth.profile!.role==="admin" && auth.profile!.accessScope==="structure"});
   } catch(e) {
