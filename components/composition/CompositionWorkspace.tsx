@@ -1,8 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Download, Eye, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Users } from "lucide-react";
+import { ClipboardList, Download, Eye, Home, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Trophy, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
+import Link from "next/link";
+import { MvpPanel } from "@/components/composition/MvpPanel";
+import { SessionCalendar } from "@/components/composition/SessionCalendar";
+import type { SessionListItem } from "@/lib/composition/session-list";
 import { DiscordBotChannels } from "@/components/composition/DiscordBotChannels";
 import {
   AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
@@ -18,7 +22,7 @@ type DiscordAvailability={configured:boolean;botReady:boolean;requestId:string|n
 type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
   canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability};
 type Member={id:string;name:string};
-type Tab="lineup"|"availability"|"debrief"|"settings";
+type Tab="lineup"|"availability"|"debrief"|"mvp"|"settings";
 const availabilityLabels:Record<Availability,string>={
   unknown:"À confirmer",available:"Disponible",maybe:"Incertain",absent:"Absent",
 };
@@ -74,6 +78,10 @@ function PlayerRating({name,position,value,disabled,onChange}:{
 }
 export function CompositionWorkspace() {
   const [rosters,setRosters]=useState<Roster[]>([]);
+  const [homePath,setHomePath]=useState("/");
+  const [sessions,setSessions]=useState<SessionListItem[]>([]);
+  const [sessionsError,setSessionsError]=useState("");
+  const [listRevision,setListRevision]=useState(0);
   const [rosterId,setRosterId]=useState("");
   const [date,setDate]=useState(()=>todayParis());
   const [tab,setTab]=useState<Tab>("lineup");
@@ -122,11 +130,29 @@ export function CompositionWorkspace() {
     let active=true;
     void requestJson("/api/composition").then(data=>{
       if(!active)return;
+      setHomePath(data.homePath??"/");
       setRosters(data.rosters??[]);setCanWrite(Boolean(data.canWrite));setCanConfigure(Boolean(data.canConfigure));
       setRosterId(data.rosters?.[0]?.id??"");setLoading(false);
     }).catch(e=>{if(active){setError(errorText(e));setLoading(false);}});
     return ()=>{active=false;};
   },[]);
+  useEffect(()=>{
+    if(!rosterId) return;
+    let active=true;
+    queueMicrotask(()=>{if(active)setSessions([]);});
+    const refresh=()=>{
+      void requestJson("/api/composition/sessions?"+new URLSearchParams({rosterId})).then(r=>{
+        if(active){setSessions(r.sessions??[]);setSessionsError("");}
+      }).catch(e=>{if(active)setSessionsError(errorText(e));});
+    };
+    refresh();
+    const timer=window.setInterval(refresh,60000);
+    return ()=>{active=false;window.clearInterval(timer);};
+  },[rosterId,listRevision]);
+  function selectDate(day:string) {
+    if(day===date) return;
+    if(!dirty||window.confirm("Quitter le brouillon non enregistré ?")) setDate(day);
+  }
   const load=useCallback(async()=>{
     if(!rosterId||!date)return;
     const token=++generation.current;
@@ -275,7 +301,7 @@ export function CompositionWorkspace() {
         setMessage("Brouillon enregistré dans cet onglet pour le test.");return;
       }
       const r=await requestJson("/api/composition",sendJson("PUT",{rosterId,date,version,data:draft}));
-      setVersion(r.version);setSaved(JSON.stringify(draft));setPosts(r.posts??[]);setRemoteChanged(false);
+      setVersion(r.version);setSaved(JSON.stringify(draft));setPosts(r.posts??[]);setRemoteChanged(false);setListRevision(n=>n+1);
       if(r.warnings?.length)setError("Session enregistrée. "+r.warnings.join(" · "));
       else setMessage("Session enregistrée. La composition publiée est actualisée si nécessaire.");
     } catch(e){setError(errorText(e));}finally{setBusy(false);}
@@ -286,7 +312,7 @@ export function CompositionWorkspace() {
     try{
       await requestJson("/api/composition/publish",sendJson("POST",{rosterId,date,kind,version}));
       const r=await requestJson("/api/composition"+params()) as SessionResponse;
-      setPosts(r.posts??[]);setMessage((kind==="composition"?"Composition":"Débrief")+" publié sur Discord.");
+      setPosts(r.posts??[]);setListRevision(n=>n+1);setMessage((kind==="composition"?"Composition":"Débrief")+" publié sur Discord.");
     } catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   async function openPreview(kind:PublicationKind) {
@@ -334,7 +360,7 @@ export function CompositionWorkspace() {
     try {
       await requestJson("/api/composition/availability/publish",sendJson("POST",{rosterId,date,version}));
       const r=await requestJson("/api/composition"+params()) as SessionResponse;
-      setDiscordAvailability(r.discordAvailability??null);setMessage("Collecte des disponibilités publiée dans Discord.");
+      setDiscordAvailability(r.discordAvailability??null);setListRevision(n=>n+1);setMessage("Collecte des disponibilités publiée dans Discord.");
     } catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   function associateResponse(id:string) {
@@ -398,7 +424,11 @@ export function CompositionWorkspace() {
         <div><p className="text-xs font-black uppercase tracking-[.22em] text-[#facc46]">ATYOM · Espace équipe</p>
           <h1 className="mt-1 text-2xl font-black sm:text-4xl">Composition & débrief</h1>
           <p className="mt-1 text-sm text-slate-400">Préparez le onze, les disponibilités et le bilan de la session.</p></div>
-        <form action="/api/logout" method="post"><button className={button}><LogOut size={16}/> Déconnexion</button></form>
+        <div className="flex flex-wrap gap-2">
+          <Link href={homePath} className={button} onClick={e=>{if(dirty&&!window.confirm("Quitter le brouillon non enregistré ?"))e.preventDefault();}}><Home size={16}/> Accueil</Link>
+          <form action="/api/logout" method="post" onSubmit={e=>{if(dirty&&!window.confirm("Quitter le brouillon non enregistré ?"))e.preventDefault();}}>
+            <button className={button}><LogOut size={16}/> Déconnexion</button></form>
+        </div>
       </header>
       <section className={card}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
@@ -406,8 +436,7 @@ export function CompositionWorkspace() {
             onChange={e=>{if(!dirty||window.confirm("Quitter le brouillon non enregistré ?"))setRosterId(e.target.value);}}>
             {!rosters.length&&<option value="">Aucune équipe autorisée</option>}
             {rosters.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
-          <label><span className={label}>Date de la session</span><input type="date" className={field} value={date} disabled={busy}
-            onChange={e=>{if(e.target.value&&(!dirty||window.confirm("Quitter le brouillon non enregistré ?")))setDate(e.target.value);}}/></label>
+          <SessionCalendar date={date} sessions={sessions} disabled={busy} onChange={selectDate}/>
           <div className="flex gap-2">
             <button type="button" className={button} disabled={busy||loading||!rosterId}
               onClick={()=>{if(!dirty||window.confirm("Abandonner les modifications non enregistrées ?"))void load();}}><RefreshCw size={16}/> Recharger</button>
@@ -416,6 +445,32 @@ export function CompositionWorkspace() {
           </div>
         </div>
         <p className="mt-2 text-xs text-slate-500">{dirty?"Brouillon non enregistré":version?"Session enregistrée":rosterId?"Session à enregistrer":"Sélectionnez une équipe"}</p>
+      </section>
+      <section className={card}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-lg font-black">Sessions enregistrées</h2>
+          <button type="button" className={button} disabled={!rosterId} onClick={()=>setListRevision(n=>n+1)}><RefreshCw size={15}/> Actualiser</button>
+        </div>
+        <p className="mt-1 text-xs text-slate-400">Sélectionnez une session pour l’ouvrir. Les compteurs regroupent les disponibilités enregistrées et les réponses Discord.</p>
+        {sessionsError&&<p role="alert" className="mt-2 text-sm text-rose-300">{sessionsError}</p>}
+        {!sessions.length&&!sessionsError&&<p className="mt-3 text-sm text-slate-400">Aucune session enregistrée pour cette équipe.</p>}
+        <div className="mt-3 grid max-h-80 gap-2 overflow-auto sm:grid-cols-2 xl:grid-cols-3">
+          {sessions.map(item=><button type="button" key={item.date} disabled={busy} onClick={()=>selectDate(item.date)}
+            aria-pressed={item.date===date}
+            className={"rounded-xl border p-3 text-left hover:bg-white/10 "+(item.date===date?"border-yellow-400 bg-yellow-400/10":"border-white/10 bg-black/15")}>
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-sm">{item.date.split("-").reverse().join("/")}</strong>
+              <span className={"rounded-full px-2 py-1 text-[10px] font-bold "+(item.compositionPublished?"bg-emerald-500/20 text-emerald-300":"bg-sky-500/15 text-sky-300")}>
+                {item.compositionPublished?"Compo publiée":"Enregistrée"}</span>
+            </span>
+            <span className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
+              <span className="text-emerald-300">✓ {item.counts.available} dispo</span>
+              <span className="text-rose-300">✕ {item.counts.absent} absent</span>
+              <span className="text-amber-300">? {item.counts.maybe} incertain</span>
+            </span>
+            <span className="mt-1 block text-xs text-slate-400">{item.formation}{item.debriefPublished?" · Débrief publié":""}{item.availabilityPublished?" · Collecte Discord":""}{item.mvpPublished?" · MVP publié":""}</span>
+          </button>)}
+        </div>
       </section>
       {remoteChanged&&<p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-200">
         Cette session a été modifiée ailleurs. Rechargez-la pour éviter d’écraser les changements.</p>}
@@ -428,7 +483,7 @@ export function CompositionWorkspace() {
       {loading&&<p className={card}>Chargement de la session…</p>}
       {!loading&&draft&&roster&&<>
         <nav className="flex flex-wrap gap-2" aria-label="Sections de la session">
-          {([["lineup","Composition",Shirt],["availability","Disponibilités",Users],["debrief","Débrief",ClipboardList],
+          {([["lineup","Composition",Shirt],["availability","Disponibilités",Users],["debrief","Débrief",ClipboardList],["mvp","MVP",Trophy],
             ...(canConfigure?[["settings","Salons Discord",Settings2] as const]:[])] as const).map(([id,title,Icon])=>
             <button key={id} type="button" aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}
               className={tab===id?primary:button}><Icon size={16}/>{title}</button>)}
@@ -605,6 +660,9 @@ export function CompositionWorkspace() {
           </section>
           <section className={card}><h2 className="mb-3 text-lg font-black">Publication Débrief</h2>{publicationActions("debrief")}</section>
         </div>}
+        {tab==="mvp"&&<MvpPanel key={rosterId+":"+date+":"+version} rosterId={rosterId} date={date}
+          version={version} draft={draft} dirty={dirty} canWrite={canWrite} previewMode={previewMode}
+          configured={channels.some(c=>c.kind==="composition")&&botConfigured}/>}
         {tab==="settings"&&canConfigure&&<section className={card}>
           <h2 className="text-lg font-black">Salons Discord de {roster.name}</h2>
           {botConfigured&&!previewMode&&<DiscordBotChannels key={rosterId} rosterId={rosterId} onSaved={async()=>{

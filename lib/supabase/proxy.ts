@@ -190,7 +190,7 @@ export async function updateSession(
   }
 
   if (staffProfile.access_scope === "composition" &&
-      pathname !== "/composition" && pathname !== "/api/logout" &&
+      pathname !== "/composition" && pathname !== "/composition/accueil" && pathname !== "/api/logout" &&
       pathname !== "/api/composition" && !pathname.startsWith("/api/composition/")) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Accès réservé à la composition." }, { status: 403 });

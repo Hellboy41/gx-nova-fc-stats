@@ -32,7 +32,7 @@ export async function compositionRosters() {
   const auth = await compositionAccess();
   if (auth.error) return { error:auth.error, rosters:[], canWrite:false, canConfigure:false };
   const rosters = await permittedRosters(auth.profile!);
-  return { error:null, rosters:rosters.map(r => ({ id:r.id, name:r.id==="gx-nova-legacy"?"AY NOVA":r.name,
+  return { error:null, homePath:auth.profile!.accessScope==="composition"?"/composition/accueil":"/", rosters:rosters.map(r => ({ id:r.id, name:r.id==="gx-nova-legacy"?"AY NOVA":r.name,
     primary:r.primary_color, secondary:r.secondary_color })), canWrite:auth.profile!.role !== "viewer",
     canConfigure:auth.profile!.role === "admin" && auth.profile!.accessScope === "structure" };
 }

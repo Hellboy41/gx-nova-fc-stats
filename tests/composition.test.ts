@@ -120,3 +120,38 @@ test("les notes des remplaçants sont validées et intégrées au PNG",async()=>
   const base=await renderCompositionImage(roster,"2026-12-21","debrief",fixture());
   assert.notDeepEqual(bytes,base);
 });
+
+import { summarizeAvailability } from "@/lib/composition/session-list";
+import { mvpCandidates, mvpMessage } from "@/lib/composition/mvp";
+
+test("les compteurs réunissent les statuts enregistrés et les réponses Discord sans doublon",()=>{
+  const data=fixture();
+  data.players[0].discordId="123456789012345678";
+  data.availability[data.players[1].id]="maybe";
+  const counts=summarizeAvailability(data,[
+    {discordId:"123456789012345678",name:"Gardien",status:"absent",updatedAt:"2026-12-21T13:00:00Z"},
+    {discordId:"223456789012345678",name:"Invité",status:"available",updatedAt:"2026-12-21T13:00:00Z"},
+  ],{},"2026-12-21T12:00:00Z");
+  assert.deepEqual(counts,{available:1,absent:1,maybe:1});
+  assert.deepEqual(summarizeAvailability(data,[
+    {discordId:"123456789012345678",name:"Gardien",status:"absent",updatedAt:"2026-12-21T11:00:00Z"},
+  ],{},"2026-12-21T12:00:00Z"),{available:1,absent:0,maybe:1});
+});
+
+test("le sondage MVP limite les candidats à la composition et affiche les ex æquo",()=>{
+  const data=fixture();
+  data.players.push({id:"test:bench",name:"Remplaçant",number:12},{id:"test:other",name:"Hors compo",number:13});
+  data.bench=["test:bench"];
+  const candidates=mvpCandidates(data,["test:bench"]);
+  assert.ok(candidates);
+  assert.equal(candidates.length,12);
+  assert.equal(mvpCandidates(data,["test:other"]),null);
+  assert.equal(mvpCandidates(data,["test:bench","test:bench"]),null);
+  assert.equal(mvpCandidates({...data,assignments:{}},[]),null);
+  const open=mvpMessage("00000000-0000-0000-0000-000000000001","AY NOVA","2026-12-21",candidates,Array(12).fill(0),true);
+  assert.equal(open.components[0].components[0].options.length,12);
+  assert.ok(open.embeds[0].description.includes("0 vote"));
+  const closed=mvpMessage("00000000-0000-0000-0000-000000000001","AY NOVA","2026-12-21",candidates,[2,2,...Array(10).fill(0)],false);
+  assert.equal(closed.components.length,0);
+  assert.match(closed.embeds[0].description,/Ex æquo/);
+});
