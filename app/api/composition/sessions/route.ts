@@ -1,7 +1,7 @@
-import { compositionAccess, compositionPreview, json } from "@/lib/composition/server";
+import { compositionAccess, compositionPreview, json, sameOrigin } from "@/lib/composition/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { summarizeAvailability, type SessionListItem } from "@/lib/composition/session-list";
-import type { Composition } from "@/lib/composition/model";
+import { validSessionDate, type Composition } from "@/lib/composition/model";
 import type { DiscordResponse } from "@/lib/composition/availability-discord";
 
 export const dynamic="force-dynamic";
@@ -68,4 +68,26 @@ export async function GET(request:Request) {
     });
     return json({sessions:items});
   } catch { return json({error:"Impossible de charger la liste des sessions."},500); }
+}
+
+export async function DELETE(request:Request) {
+  if(!sameOrigin(request)) return json({error:"Origine interdite."},403);
+  if(compositionPreview()) return json({error:"Suppression désactivée sur les aperçus."},403);
+  const b=await request.json().catch(()=>null);
+  if(!b || typeof b.rosterId!=="string" || !validSessionDate(b.date) ||
+    !Number.isSafeInteger(b.version) || b.version<1)
+    return json({error:"Session invalide."},400);
+  const auth=await compositionAccess(b.rosterId,true);
+  if(auth.error) return auth.error;
+  try {
+    const {data,error}=await createAdminClient().rpc("delete_composition_session",{
+      p_roster:b.rosterId,p_date:b.date,p_version:b.version,
+    });
+    if(error) throw error;
+    if(data==="missing") return json({error:"Cette session a déjà été supprimée."},404);
+    if(data==="changed") return json({error:"Cette session a été modifiée. Actualise la liste avant de la supprimer."},409);
+    if(data==="busy") return json({error:"Une publication est en cours. Réessaie dans un instant."},409);
+    if(data!=="deleted") throw new Error("Suppression impossible.");
+    return json({success:true});
+  } catch { return json({error:"Impossible de supprimer la session."},500); }
 }
