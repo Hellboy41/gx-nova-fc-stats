@@ -2110,9 +2110,7 @@ export default function Home() {
                   lineup
                 }
                 onEditLineup={() =>
-                  setActiveTab(
-                    "lineup"
-                  )
+                  window.location.assign("/composition")
                 }
                 onOpenPlayer={
                   setSelectedPlayer

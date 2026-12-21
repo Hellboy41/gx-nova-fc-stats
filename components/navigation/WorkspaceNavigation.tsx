@@ -36,7 +36,6 @@ const NAVIGATION: NavigationGroup[] = [
     name: "rosters", title: "Rosters", icon: Users, firstTab: "roster",
     entries: [
       { title: "Effectif", icon: Users, tab: "roster" },
-      { title: "Composition", icon: Shield, tab: "lineup" },
       { title: "Composition et débrief", icon: ClipboardList, href: "/composition" },
       { title: "Mes rosters", icon: Layers3, href: "/rosters" },
     ],
