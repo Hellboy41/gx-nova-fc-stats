@@ -62,6 +62,23 @@ test("annonce Discord personnalisée et mentions contrôlées",()=>{
   assert.equal(validateAnnouncement({...a,competition:"@everyone"}),null);
   assert.equal(validateAnnouncement({...a,instructionsUrl:"https://example.com"}),null);
 });
+test("texte de publication personnalisable et compatible avec les anciens modèles",()=>{
+  const a=defaultAnnouncement();
+  const custom=validateAnnouncement({...a,messageTemplate:"📆 {date} · {formation}\nRDV {heure_rdv} · {competition}\nLimite {heure_limite}\n{consignes}"});
+  assert.ok(custom);
+  const text=formatAnnouncement("2026-08-12","3-5-2",custom);
+  assert.match(text,/12\/08 · 3-5-2/);
+  assert.match(text,/20H50 · VPG/);
+  assert.match(text,/Limite 19h00/);
+  assert.ok(text.includes(a.instructionsUrl));
+  assert.match(text,/@everyone$/);
+  assert.doesNotMatch(formatAnnouncement("2026-08-13","4-3-3",{...custom,mentionEveryone:false,instructionsUrl:""}),/@everyone|consignes/);
+  assert.equal(validateAnnouncement({...a,messageTemplate:"   "}),null);
+  assert.equal(validateAnnouncement({...a,messageTemplate:"{consignes}".repeat(150),instructionsUrl:a.instructionsUrl}),null);
+  const {messageTemplate:unused,...legacy}=a;
+  assert.ok(unused);
+  assert.equal(formatAnnouncement("2026-08-12","3-5-2",legacy),formatAnnouncement("2026-08-12","3-5-2",a));
+});
 test("signature Discord et échéance de Paris",()=>{
   const {publicKey,privateKey}=generateKeyPairSync("ed25519");
   const key=publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex");
