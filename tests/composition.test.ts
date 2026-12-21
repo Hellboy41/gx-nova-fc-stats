@@ -1,0 +1,84 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { COMPOSITION_FORMATIONS, emptyDebrief, validateComposition, validSessionDate, type Composition } from "@/lib/composition/model";
+import { renderCompositionImage } from "@/lib/composition/render";
+import type { AtyomRoster } from "@/lib/platform/rosters";
+import sharp from "sharp";
+import { writeFile } from "node:fs/promises";
+
+const names=["COQUELICOT","MAGIC","BALERDI","HELLBOY","COCO","LUCA","TAHITI","WALLACE","LUMUMBA","ONE","SNYZHEN"];
+const formation=COMPOSITION_FORMATIONS.find(f=>f.name==="3-1-4-2")!;
+function fixture():Composition {
+  const players=names.map((name,i)=>({id:"test:"+i,name,number:i+1}));
+  return {formation:formation.name,players,assignments:Object.fromEntries(formation.slots.map((s,i)=>[s.slot,players[i].id])),
+    bench:[],availability:{[players[0].id]:"available"},debrief:{
+      ...emptyDebrief(),summary:"Une session solide en défense. Les transitions restent à améliorer.",
+      staff:"Continuez à communiquer et à proposer des solutions.",strengths:"Solidité défensive\nBonne récupération",
+      improvements:"Transitions plus rapides\nMieux utiliser le milieu",
+      bestSlot:formation.slots[2].slot,
+      ratings:Object.fromEntries(formation.slots.map((s,i)=>[s.slot,{rating:6+(i%5)*0.5,comment:"Une prestation sérieuse, avec de bonnes interventions et des passes utiles."}])),
+    }};
+}
+const roster:AtyomRoster={id:"gx-nova-legacy",organisation_id:"atyom-pilot",name:"GX NØVA",ea_club_id:"1663",
+  game_edition:"FC27",workspace_mode:"legacy",status:"active",primary_color:"#22d3ee",secondary_color:"#facc15",logo_path:null};
+
+test("tous les dispositifs ont onze postes uniques",()=>{
+  for(const f of COMPOSITION_FORMATIONS) {
+    assert.equal(f.slots.length,11);
+    assert.equal(new Set(f.slots.map(s=>s.slot)).size,11);
+  }
+});
+test("validation des joueurs, postes, notes et dates",()=>{
+  const data=fixture();
+  assert.ok(validateComposition(data));
+  assert.equal(validateComposition({...data,bench:[data.players[0].id]}),null);
+  assert.equal(validateComposition({...data,assignments:{INCONNU:data.players[0].id}}),null);
+  assert.equal(validateComposition({...data,players:[...data.players,data.players[0]]}),null);
+  assert.equal(validateComposition({...data,debrief:{...data.debrief,ratings:{GK:{rating:11,comment:""}}}}),null);
+  assert.equal(validSessionDate("2026-02-30"),false);
+  assert.equal(validSessionDate("2026-12-21"),true);
+});
+test("génère des PNG pour la composition et le débrief",async()=>{
+  for(const kind of ["composition","debrief"] as const) {
+    const bytes=await renderCompositionImage(roster,"2026-12-21",kind,fixture());
+    const metadata=await sharp(bytes).metadata();
+    assert.equal(metadata.format,"png");
+    assert.equal(metadata.width,kind==="composition"?1080:1600);
+    if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-"+kind+".png",bytes);
+  }
+});
+
+import { defaultAnnouncement, formatAnnouncement, validateAnnouncement } from "@/lib/composition/announcement";
+import { applyAvailability, parisDeadline, verifyDiscordSignature } from "@/lib/composition/availability-discord";
+import { generateKeyPairSync, sign } from "node:crypto";
+
+test("annonce Discord personnalisée et mentions contrôlées",()=>{
+  const a=defaultAnnouncement(), content=formatAnnouncement("2026-08-12","3-1-4-2",a);
+  assert.match(content,/COMPO DU 12\/08/);
+  assert.match(content,/20H50/);
+  assert.match(content,/3-1-4-2/);
+  assert.match(content,/@everyone$/);
+  assert.doesNotMatch(formatAnnouncement("2026-08-12","3-1-4-2",{...a,mentionEveryone:false}),/@everyone/);
+  assert.equal(validateAnnouncement({...a,competition:"@everyone"}),null);
+  assert.equal(validateAnnouncement({...a,instructionsUrl:"https://example.com"}),null);
+});
+test("signature Discord et échéance de Paris",()=>{
+  const {publicKey,privateKey}=generateKeyPairSync("ed25519");
+  const key=publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex");
+  const ts=String(Math.floor(Date.now()/1000)), body='{"type":1}';
+  const signature=sign(null,Buffer.from(ts+body),privateKey).toString("hex");
+  assert.ok(verifyDiscordSignature(body,signature,ts,key));
+  assert.equal(verifyDiscordSignature(body+" ",signature,ts,key),false);
+  assert.equal(verifyDiscordSignature(body,signature,ts,key,Date.now()+600000),false);
+  assert.equal(parisDeadline("2026-12-21","19:00"),"2026-12-21T18:00:00.000Z");
+  assert.equal(parisDeadline("2026-08-12","19:00"),"2026-08-12T17:00:00.000Z");
+});
+test("les réponses sont associées par identifiant Discord",()=>{
+  const data=fixture(), id="123456789012345678";
+  const responses=[{discordId:id,name:"Autre pseudo",status:"available" as const,updatedAt:"2026-12-21T12:00:00Z"}];
+  const result=applyAvailability(data,responses,{[id]:data.players[1].id});
+  assert.equal(result.data.availability[data.players[1].id],"available");
+  assert.equal(result.data.players[1].discordId,id);
+  const old=applyAvailability(data,responses,{[id]:data.players[1].id},"2026-12-21T13:00:00Z");
+  assert.equal(old.data.availability[data.players[1].id],undefined);
+});

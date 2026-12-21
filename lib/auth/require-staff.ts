@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { LEGACY_WORKSPACE } from "@/lib/platform/workspace";
 
 export type StaffRole = "admin" | "staff" | "viewer";
-export type StaffAccessScope = "structure" | "rosters";
+export type StaffAccessScope = "structure" | "rosters" | "composition";
 
 export type StaffProfile = {
   userId: string;
@@ -13,7 +13,7 @@ export type StaffProfile = {
   allowedRosterIds: string[];
 };
 
-export async function requireActiveStaff(options?: { write?: boolean; requireStructure?: boolean; rosterId?: string; profileOnly?: boolean }) {
+export async function requireActiveStaff(options?: { write?: boolean; requireStructure?: boolean; rosterId?: string; profileOnly?: boolean; allowComposition?: boolean }) {
   const supabase = await createClient();
 
   const { data: claimsData, error: claimsError } =
@@ -57,7 +57,11 @@ export async function requireActiveStaff(options?: { write?: boolean; requireStr
   }
 
   // Vérifier le périmètre à chaque requête, sans accepter d’ID client comme preuve d’accès.
-  const accessScope = profile.access_scope === "structure" ? "structure" : "rosters";
+  const accessScope: StaffAccessScope = profile.access_scope === "structure" ? "structure" :
+    profile.access_scope === "composition" ? "composition" : "rosters";
+  if (accessScope === "composition" && !options?.allowComposition) {
+    return { error: NextResponse.json({ error: "Accès réservé à la composition." }, { status: 403 }), profile: null };
+  }
   const allowedRosterIds = Array.isArray(profile.allowed_roster_ids) ? profile.allowed_roster_ids.filter((id: unknown): id is string => typeof id === "string") : [];
   const needsRosterId = options?.rosterId ?? LEGACY_WORKSPACE.activeRosterId;
   if (!options?.profileOnly && ((profile.role === "admin" && accessScope !== "structure") ||

@@ -42,14 +42,14 @@ export async function PATCH(request: Request) {
   if (auth.error) return auth.error;
   const body = await request.json().catch(() => null);
   if (!body || typeof body.userId !== "string" || !/^[0-9a-f-]{36}$/i.test(body.userId) ||
-      (body.accessScope !== "structure" && body.accessScope !== "rosters") ||
+      !["structure", "rosters", "composition"].includes(body.accessScope) ||
       !Array.isArray(body.allowedRosterIds)) {
     return NextResponse.json({ error: "Données de droits invalides." }, { status: 400, headers: HEADERS });
   }
   const available = new Set((await activeRosters()).map(r => r.id));
   const ids: unknown[] = body.allowedRosterIds;
   if (ids.some(id => typeof id !== "string" || !available.has(id)) || new Set(ids).size !== ids.length ||
-      (body.accessScope === "rosters" && ids.length === 0) ||
+      (body.accessScope !== "structure" && ids.length === 0) ||
       (body.accessScope === "structure" && ids.length !== 0)) {
     return NextResponse.json({ error: "Sélectionne au moins un roster autorisé ou toute la structure." }, { status: 400, headers: HEADERS });
   }

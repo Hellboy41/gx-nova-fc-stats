@@ -35,6 +35,12 @@ export async function updateSession(
 ) {
   const pathname = request.nextUrl.pathname;
 
+  // Discord signe cette route publique. La signature est vérifiée dans le handler.
+  if (pathname === "/api/discord/interactions") {
+    if (request.method !== "POST") return new Response(null, {status:405});
+    return NextResponse.next();
+  }
+
   /*
    * Vercel Cron appelle cette route sans session Supabase.
    * On l'autorise uniquement si le secret Vercel est présent
@@ -141,12 +147,6 @@ export async function updateSession(
     );
   }
 
-  if (isPublicPath) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
-    url.search = "";
-    return NextResponse.redirect(url);
-  }
 
   const userId = String(claims.sub ?? "");
 
@@ -161,7 +161,7 @@ export async function updateSession(
   const { data: staffProfile, error: staffError } =
     await supabase
       .from("staff_profiles")
-      .select("user_id, display_name, role, is_active")
+      .select("user_id, display_name, role, is_active, access_scope")
       .eq("user_id", userId)
       .maybeSingle();
 
@@ -175,6 +175,25 @@ export async function updateSession(
       403,
       "Ce compte n'est pas autorisé à accéder au dashboard GX NOVA."
     );
+  }
+
+  if (isPublicPath) {
+    const url = request.nextUrl.clone();
+    url.pathname = staffProfile.access_scope === "composition" ? "/composition" : "/";
+    url.search = "";
+    return NextResponse.redirect(url);
+  }
+
+  if (staffProfile.access_scope === "composition" &&
+      pathname !== "/composition" && pathname !== "/api/logout" &&
+      pathname !== "/api/composition" && !pathname.startsWith("/api/composition/")) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Accès réservé à la composition." }, { status: 403 });
+    }
+    const url = request.nextUrl.clone();
+    url.pathname = "/composition";
+    url.search = "";
+    return NextResponse.redirect(url);
   }
 
   const isApiMutation =

@@ -1,0 +1,141 @@
+import { createAdminClient } from "@/lib/supabase/admin";
+import { decryptWebhook, encryptWebhook, parseWebhook } from "@/lib/discord/crypto";
+import { readSession } from "@/lib/composition/server";
+import { renderCompositionImage } from "@/lib/composition/render";
+import { announcementOf, compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
+import { formatAnnouncement } from "@/lib/composition/announcement";
+import type { AtyomRoster } from "@/lib/platform/rosters";
+
+type Channel = { webhook_ciphertext:string; guild_id:string; channel_id:string };
+export async function channelSettings(rosterId:string) {
+  const {data,error}=await createAdminClient().from("team_composition_channels")
+    .select("kind,channel_id,guild_id").eq("roster_id",rosterId);
+  if(error) throw error;
+  return { channels:data??[], botConfigured:Boolean(process.env.DISCORD_BOT_TOKEN) };
+}
+export async function configureChannel(rosterId:string,kind:PublicationKind,raw:string) {
+  const parsed=parseWebhook(raw);
+  const response=await fetch(parsed.apiUrl,{cache:"no-store",signal:AbortSignal.timeout(10000)});
+  if(!response.ok) throw new Error("Discord refuse ce webhook. Vérifie son adresse.");
+  const body=await response.json() as {id?:string;guild_id?:string;channel_id?:string;type?:number};
+  if(body.id!==parsed.id || body.type!==1 || !/^\d{15,24}$/.test(body.guild_id??"") ||
+      !/^\d{15,24}$/.test(body.channel_id??"")) throw new Error("Webhook de salon Discord invalide.");
+  const admin=createAdminClient();
+  const {data:other,error:readError}=await admin.from("team_composition_channels")
+    .select("kind").eq("roster_id",rosterId).eq("channel_id",body.channel_id!).neq("kind",kind).maybeSingle();
+  if(readError) throw readError;
+  if(other) throw new Error("Choisis un salon différent pour la composition et le débrief.");
+  const {error}=await admin.from("team_composition_channels").upsert({
+    roster_id:rosterId,kind,webhook_ciphertext:encryptWebhook(parsed.apiUrl),
+    guild_id:body.guild_id,channel_id:body.channel_id,updated_at:new Date().toISOString(),
+  },{onConflict:"roster_id,kind"});
+  if(error) throw error;
+}
+function ready(kind:PublicationKind,data:Composition) {
+  const slots=compositionFormation(data.formation)?.slots ?? [];
+  if(slots.length!==11 || slots.some(s=>!data.assignments[s.slot]))
+    throw new Error("Complète les 11 postes avant de publier.");
+  if(kind==="debrief" && !data.debrief.summary.trim())
+    throw new Error("Renseigne le bilan collectif avant de publier le débrief.");
+}
+async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,bytes:Uint8Array,
+                    roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition) {
+  const filename=kind+"-"+date+".png";
+  const announcement=announcementOf(data);
+  const payload={
+    content:kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date,
+    allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
+    ...(method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
+    embeds:[{image:{url:"attachment://"+filename}}],
+    attachments:[{id:0,filename}],
+  };
+  const form=new FormData();
+  form.set("payload_json",JSON.stringify(payload));
+  form.set("files[0]",new Blob([new Uint8Array(bytes)],{type:"image/png"}),filename);
+  const url=method==="PATCH"?apiUrl+"/messages/"+messageId:apiUrl+"?wait=true";
+  const response=await fetch(url,{method,body:form,cache:"no-store",signal:AbortSignal.timeout(20000)});
+  const result=await response.json().catch(()=>null) as {id?:string;code?:number}|null;
+  if(method==="PATCH" && response.status===404 && result?.code===10008) return null;
+  if(!response.ok) throw new Error(response.status===429
+    ?"Discord limite temporairement les envois. Réessaie dans un instant."
+    :"Discord refuse la publication (HTTP "+response.status+"). Vérifie le webhook.");
+  if(!result?.id || !/^\d{15,24}$/.test(result.id)) throw new Error("Réponse Discord invalide.");
+  return result.id;
+}
+/** Une seule synchronisation par publication à la fois. Les aperçus Vercel restent silencieux. */
+export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:PublicationKind,onlyExisting=false) {
+  const admin=createAdminClient();
+  const key={roster_id:roster.id,session_date:date,kind};
+  const query=()=>admin.from("team_composition_posts").select("channel_id,webhook_id,message_id,synced_version")
+    .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).maybeSingle();
+  const initial=await query();
+  let post=initial.data;
+  const readError=initial.error;
+  if(readError) throw readError;
+  if(onlyExisting && !post?.message_id) return {skipped:true};
+  if(process.env.VERCEL_ENV==="preview") throw new Error("La publication Discord est désactivée sur les aperçus.");
+  const {data:channel,error:channelError}=await admin.from("team_composition_channels")
+    .select("webhook_ciphertext,guild_id,channel_id").eq("roster_id",roster.id).eq("kind",kind).maybeSingle();
+  if(channelError) throw channelError;
+  if(!channel) throw new Error("Le webhook du salon "+(kind==="composition"?"Compo":"Débrief")+" n’est pas configuré.");
+  const config=channel as Channel;
+  const parsed=parseWebhook(decryptWebhook(config.webhook_ciphertext));
+  if(onlyExisting && post?.message_id && (post.webhook_id!==parsed.id || post.channel_id!==config.channel_id))
+    throw new Error("Le salon a changé. Publie manuellement dans le nouveau salon.");
+  const session=await readSession(roster.id,date);
+  if(!session) throw new Error("Enregistre d’abord la session.");
+  ready(kind,session.payload);
+  if(!post) {
+    const {error}=await admin.from("team_composition_posts").insert({
+      ...key,channel_id:config.channel_id,webhook_id:parsed.id,synced_version:0,
+    });
+    if(error && error.code!=="23505") throw error;
+    const reread=await query(); if(reread.error || !reread.data) throw new Error("Publication indisponible.");
+    post=reread.data;
+  }
+  const now=new Date(), until=new Date(now.getTime()+90000).toISOString();
+  const lock=await admin.from("team_composition_posts").update({sync_lock_until:until})
+    .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind)
+    .or("sync_lock_until.is.null,sync_lock_until.lt."+now.toISOString()).select("kind").maybeSingle();
+  if(lock.error) throw lock.error;
+  if(!lock.data) throw new Error("Une synchronisation Discord est en cours. Réessaie dans un instant.");
+  try {
+    const latestPost=await query();
+    if(latestPost.error || !latestPost.data) throw new Error("Publication indisponible.");
+    post=latestPost.data;
+    const latestSession=await readSession(roster.id,date);
+    if(!latestSession) throw new Error("Session introuvable.");
+    ready(kind,latestSession.payload);
+    const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload);
+    let id=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
+    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload);
+    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload);
+    const {error}=await admin.from("team_composition_posts").update({
+      channel_id:config.channel_id,webhook_id:parsed.id,message_id:id,synced_version:latestSession.version,
+      last_error:null,sync_lock_until:null,updated_at:new Date().toISOString(),
+    }).eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).eq("sync_lock_until",until);
+    if(error) throw error;
+    return {skipped:false,messageId:id,version:latestSession.version};
+  } catch(e) {
+    await admin.from("team_composition_posts").update({
+      sync_lock_until:null,last_error:e instanceof Error?e.message.slice(0,200):"Échec Discord",
+      updated_at:new Date().toISOString(),
+    }).eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).eq("sync_lock_until",until);
+    throw e;
+  }
+}
+export async function searchDiscordMembers(rosterId:string,query:string) {
+  const token=process.env.DISCORD_BOT_TOKEN;
+  if(!token) throw new Error("Le bot Discord n’est pas configuré.");
+  const {data,error}=await createAdminClient().from("team_composition_channels")
+    .select("guild_id").eq("roster_id",rosterId).eq("kind","composition").maybeSingle();
+  if(error) throw error;
+  if(!data || !/^\d{15,24}$/.test(data.guild_id)) throw new Error("Configure d’abord le webhook Compo.");
+  const url="https://discord.com/api/v10/guilds/"+data.guild_id+"/members/search?limit=20&query="+encodeURIComponent(query);
+  const response=await fetch(url,{headers:{Authorization:"Bot "+token},cache:"no-store",signal:AbortSignal.timeout(10000)});
+  if(!response.ok) throw new Error("Recherche Discord indisponible. Vérifie le bot et ses autorisations.");
+  const members=await response.json() as Array<{nick?:string;user?:{id:string;username:string;global_name?:string;bot?:boolean}}>;
+  return members.filter(m=>m.user && !m.user.bot).map(m=>({
+    id:m.user!.id,name:(m.nick || m.user!.global_name || m.user!.username).slice(0,40),
+  }));
+}
