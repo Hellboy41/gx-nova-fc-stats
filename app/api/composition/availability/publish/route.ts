@@ -41,7 +41,8 @@ export async function POST(request:Request) {
     if(!lock.data) return json({error:"Une publication est déjà en cours. Réessaie."},409);
     lockedId=row.id;
     const day=b.date.slice(8,10)+"/"+b.date.slice(5,7);
-    const content="**Disponibilités · "+auth.roster!.name+" · "+day+"**\nChoisissez votre statut pour cette session. Vous pouvez le modifier avant <t:"+Math.floor(Date.parse(closes)/1000)+":F>.";
+    const name=auth.roster!.id==="gx-nova-legacy"?"AY NOVA":auth.roster!.name;
+    const content="**Disponibilités · "+name+" · "+day+"**\nChoisissez votre statut pour cette session. Vous pouvez le modifier avant <t:"+Math.floor(Date.parse(closes)/1000)+":F>.";
     const payload={content,components:availabilityButtons(row.id),allowed_mentions:{parse:[]}};
     let messageId=row.message_id as string|null;
     if(messageId) await botRequest("/channels/"+channel.channel_id+"/messages/"+messageId,"PATCH",payload);
