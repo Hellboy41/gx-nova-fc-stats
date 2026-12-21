@@ -26,7 +26,7 @@ export async function availabilityPayload(requestId:string,closesOverride?:strin
   const embed=availabilityEmbed({
     team:legacy?"AY NOVA":roster.name,competition:announcement.competition,
     meetingAt:parisDeadline(request.session_date,announcement.meetingTime),closesAt,responses:entries,
-    ...(legacy?{bannerUrl:"https://gx-nova-fc-stats.vercel.app/api/discord/availability-banner?date="+request.session_date}:{}),
+    ...(legacy?{bannerUrl:"https://atyom-fc-stats.vercel.app/api/discord/availability-banner?date="+request.session_date}:{}),
   });
   const components=availabilityButtons(requestId).map(row=>({...row,components:row.components.map(button=>({
     ...button,...((!request.is_open && !closesOverride)||Date.parse(closesAt)<=Date.now()?{disabled:true}:{})
