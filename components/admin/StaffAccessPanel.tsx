@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, LockKeyhole, RefreshCw, Save, Shield } from "lucide-react";
 
-type Scope = "structure" | "rosters";
+type Scope = "structure" | "rosters" | "composition";
 type Roster = { id: string; name: string; gameEdition: string };
 type Member = { userId: string; name: string; role: "admin" | "staff" | "viewer"; isActive: boolean; accessScope: Scope; allowedRosterIds: string[] };
 type Draft = { accessScope: Scope; allowedRosterIds: string[] };
@@ -33,14 +33,14 @@ export function StaffAccessPanel() {
     } catch (e) { setError(e instanceof Error ? e.message : "Chargement impossible."); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { let active = true; queueMicrotask(() => { if (active) void load(); }); return () => { active = false; }; }, [load]);
   function update(id: string, patch: Partial<Draft>) {
     setDrafts(old => ({ ...old, [id]: { ...old[id], ...patch } }));
     setMessage("");
   }
   async function save(id: string) {
     const draft = drafts[id];
-    if (!draft || (draft.accessScope === "rosters" && draft.allowedRosterIds.length === 0)) {
+    if (!draft || (draft.accessScope !== "structure" && draft.allowedRosterIds.length === 0)) {
       setError("Sélectionne au moins un roster."); return;
     }
     setSaving(id); setError(""); setMessage("");
@@ -62,7 +62,7 @@ export function StaffAccessPanel() {
     <section className="overflow-hidden rounded-2xl border border-[#FBD046]/25 bg-[#101010] 2xl:col-span-12">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
         <div><h3 className="flex items-center gap-2 font-black text-[#FBD046]"><Shield size={18}/> PÉRIMÈTRES D’ACCÈS</h3>
-          <p className="mt-1 text-xs text-slate-400">Structure ATYOM entière ou rosters sélectionnés. Le rôle Admin / Staff / Viewer reste indépendant.</p>
+          <p className="mt-1 text-xs text-slate-400">Choisis les rosters et, si nécessaire, limite l’accès à la page de composition et de débrief.</p>
         </div>
         <button type="button" onClick={() => void load()} disabled={loading} className="flex items-center gap-2 text-xs text-slate-400 hover:text-white"><RefreshCw size={14}/> Actualiser</button>
       </div>
@@ -83,8 +83,9 @@ export function StaffAccessPanel() {
                 className="w-full rounded-lg border border-white/15 bg-[#080808] p-2 text-xs text-white disabled:opacity-50">
                 <option value="structure">Toute la structure ATYOM</option>
                 <option value="rosters">Rosters sélectionnés</option>
+                <option value="composition">Composition et débrief uniquement</option>
               </select>
-              {draft.accessScope === "rosters" && <div className="flex flex-wrap gap-3">
+              {draft.accessScope !== "structure" && <div className="flex flex-wrap gap-3">
                 {rosters.map(roster => <label key={roster.id} className="flex items-center gap-2 text-xs text-slate-300">
                   <input type="checkbox" disabled={isAdmin || !member.isActive} checked={draft.allowedRosterIds.includes(roster.id)}
                     onChange={e => update(member.userId, { allowedRosterIds: e.target.checked
@@ -97,7 +98,7 @@ export function StaffAccessPanel() {
             </div>
             <button type="button" onClick={() => void save(member.userId)}
               disabled={isAdmin || !member.isActive || saving !== null ||
-                (draft.accessScope === "rosters" && draft.allowedRosterIds.length === 0)}
+                (draft.accessScope !== "structure" && draft.allowedRosterIds.length === 0)}
               className="flex items-center justify-center gap-2 rounded-lg border border-[#FBD046]/35 bg-[#FBD046]/10 px-4 py-2 text-xs font-black text-[#FBD046] disabled:opacity-40">
               {saving === member.userId ? <RefreshCw size={15} className="animate-spin"/> : <Save size={15}/>} Enregistrer
             </button>

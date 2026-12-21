@@ -1,0 +1,467 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ClipboardList, Download, Eye, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Users } from "lucide-react";
+import { TacticalPitch } from "@/components/lineups/TacticalPitch";
+import {
+  AVAILABILITY, COMPOSITION_FORMATIONS, compositionFormation, normalizeName, todayParis,
+  type Availability, type Composition, type CompositionPlayer, type PublicationKind,
+} from "@/lib/composition/model";
+
+type Roster={id:string;name:string;primary:string;secondary:string};
+type Post={kind:PublicationKind;message_id:string|null;synced_version:number;last_error:string|null};
+type Channel={kind:PublicationKind;channel_id:string;guild_id:string};
+type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
+  canWrite:boolean;canConfigure:boolean};
+type Member={id:string;name:string};
+type Tab="lineup"|"availability"|"debrief"|"settings";
+const availabilityLabels:Record<Availability,string>={
+  unknown:"À confirmer",available:"Disponible",maybe:"Incertain",absent:"Absent",
+};
+const field="w-full rounded-xl border border-white/15 bg-[#0a1420] px-3 py-2.5 text-sm text-white outline-none focus:border-yellow-400 disabled:opacity-50";
+const button="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 px-3 py-2.5 text-sm font-bold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45";
+const primary="inline-flex items-center justify-center gap-2 rounded-xl bg-[#facc46] px-4 py-2.5 text-sm font-black text-[#111820] hover:bg-yellow-300 disabled:cursor-not-allowed disabled:opacity-45";
+const card="rounded-2xl border border-white/10 bg-[#0d1926] p-4 sm:p-5";
+const label="mb-1.5 block text-xs font-bold text-slate-300";
+async function requestJson(url:string,options?:RequestInit) {
+  const response=await fetch(url,{cache:"no-store",...options});
+  const body=await response.json().catch(()=>({error:"Réponse du serveur invalide."}));
+  if(!response.ok) throw new Error(body.error??"Une erreur est survenue.");
+  return body;
+}
+const sendJson=(method:string,body:unknown):RequestInit=>({
+  method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
+});
+function errorText(e:unknown){return e instanceof Error?e.message:"Une erreur est survenue.";}
+function mergeSource(current:Composition,source:Composition,replace:boolean):Composition {
+  const players=[...current.players], map=new Map<string,string>();
+  for(const p of source.players) {
+    const existing=players.find(x=>normalizeName(x.name)===normalizeName(p.name));
+    if(existing) map.set(p.id,existing.id);
+    else if(players.length<100) {players.push(p);map.set(p.id,p.id);}
+  }
+  const availability={...current.availability};
+  for(const [id,status] of Object.entries(source.availability)) {
+    const target=map.get(id);if(target) availability[target]=status;
+  }
+  if(!replace) return {...current,players,availability};
+  const assignments:Record<string,string>={};
+  for(const [slot,id] of Object.entries(source.assignments)) {
+    const target=map.get(id);if(target) assignments[slot]=target;
+  }
+  const used=new Set(Object.values(assignments));
+  const bench=source.bench.flatMap(id=>{const target=map.get(id);return target&&!used.has(target)?[target]:[];}).slice(0,12);
+  return {...current,players,availability,formation:source.formation,assignments,bench,
+    debrief:{...current.debrief,ratings:{},bestSlot:""}};
+}
+export function CompositionWorkspace() {
+  const [rosters,setRosters]=useState<Roster[]>([]);
+  const [rosterId,setRosterId]=useState("");
+  const [date,setDate]=useState(()=>todayParis());
+  const [tab,setTab]=useState<Tab>("lineup");
+  const [draft,setDraft]=useState<Composition|null>(null);
+  const [saved,setSaved]=useState("");
+  const [version,setVersion]=useState(0);
+  const [posts,setPosts]=useState<Post[]>([]);
+  const [channels,setChannels]=useState<Channel[]>([]);
+  const [canWrite,setCanWrite]=useState(false);
+  const [canConfigure,setCanConfigure]=useState(false);
+  const [botConfigured,setBotConfigured]=useState(false);
+  const [selectedSlot,setSelectedSlot]=useState("GK");
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const [error,setError]=useState("");
+  const [remoteChanged,setRemoteChanged]=useState(false);
+  const [manualName,setManualName]=useState("");
+  const [manualNumber,setManualNumber]=useState("");
+  const [editingGuest,setEditingGuest]=useState<string|null>(null);
+  const [guestName,setGuestName]=useState("");
+  const [guestNumber,setGuestNumber]=useState("");
+  const [search,setSearch]=useState("");
+  const [members,setMembers]=useState<Member[]>([]);
+  const [benchChoice,setBenchChoice]=useState("");
+  const [webhooks,setWebhooks]=useState<Record<PublicationKind,string>>({composition:"",debrief:""});
+  const [preview,setPreview]=useState<string|null>(null);
+  const [previewKind,setPreviewKind]=useState<PublicationKind>("composition");
+  const generation=useRef(0);
+  const previewRef=useRef<string|null>(null);
+  const roster=rosters.find(r=>r.id===rosterId);
+  const dirty=Boolean(draft && JSON.stringify(draft)!==saved);
+  const slots=useMemo(()=>compositionFormation(draft?.formation??"")?.slots??[],[draft?.formation]);
+  const byId=useMemo(()=>new Map((draft?.players??[]).map(p=>[p.id,p])),[draft?.players]);
+  const selectedPlayer=draft?.assignments[selectedSlot]??"";
+  const used=new Set([...Object.values(draft?.assignments??{}),...(draft?.bench??[])]);
+  const params=useCallback((id=rosterId,day=date)=>"?"+new URLSearchParams({rosterId:id,date:day}),[rosterId,date]);
+
+  useEffect(()=>{
+    let active=true;
+    void requestJson("/api/composition").then(data=>{
+      if(!active)return;
+      setRosters(data.rosters??[]);setCanWrite(Boolean(data.canWrite));setCanConfigure(Boolean(data.canConfigure));
+      setRosterId(data.rosters?.[0]?.id??"");setLoading(false);
+    }).catch(e=>{if(active){setError(errorText(e));setLoading(false);}});
+    return ()=>{active=false;};
+  },[]);
+  const load=useCallback(async()=>{
+    if(!rosterId||!date)return;
+    const token=++generation.current;
+    setLoading(true);setError("");setMessage("");setRemoteChanged(false);setDraft(null);
+    setMembers([]);setSearch("");setManualName("");setManualNumber("");setBenchChoice("");setEditingGuest(null);
+    try {
+      const result=await requestJson("/api/composition"+params()) as SessionResponse;
+      if(token!==generation.current)return;
+      setDraft(result.data);setSaved(JSON.stringify(result.data));setVersion(result.version);
+      setPosts(result.posts??[]);setChannels(result.channels??[]);
+      setCanWrite(result.canWrite);setCanConfigure(result.canConfigure);setBotConfigured(result.botConfigured);
+      setSelectedSlot("GK");
+    } catch(e){if(token===generation.current)setError(errorText(e));}
+    finally{if(token===generation.current)setLoading(false);}
+  },[rosterId,date,params]);
+  useEffect(()=>{
+    let active=true;
+    const counter=generation;
+    queueMicrotask(()=>{if(active)void load();});
+    return ()=>{active=false;counter.current++;};
+  },[load]);
+  useEffect(()=>{
+    if(!rosterId||!draft||loading||busy)return;
+    let active=true;
+    const timer=window.setInterval(()=>{
+      void requestJson("/api/composition"+params()).then((r:SessionResponse)=>{
+        if(!active||r.version===version)return;
+        if(dirty){setRemoteChanged(true);return;}
+        setDraft(r.data);setSaved(JSON.stringify(r.data));setVersion(r.version);setPosts(r.posts??[]);
+        setChannels(r.channels??[]);setRemoteChanged(false);setMessage("La session a été actualisée.");
+      }).catch(()=>{});
+    },20000);
+    return ()=>{active=false;window.clearInterval(timer);};
+  },[rosterId,draft,loading,busy,params,version,dirty]);
+  useEffect(()=>()=>{if(previewRef.current)URL.revokeObjectURL(previewRef.current);},[]);
+  function change(fn:(old:Composition)=>Composition) {
+    if(!canWrite)return;
+    setDraft(old=>old?fn(old):old);setMessage("");setError("");
+  }
+  function choose(slot:string,id:string) {
+    change(old=>{
+      const previous=old.assignments[slot]??"", assignments={...old.assignments}, bench=[...old.bench];
+      if(id && Object.entries(assignments).some(([s,p])=>s!==slot&&p===id))return old;
+      if(id)assignments[slot]=id;else delete assignments[slot];
+      const at=bench.indexOf(id);
+      if(at>=0){if(previous)bench[at]=previous;else bench.splice(at,1);}
+      const ratings={...old.debrief.ratings};delete ratings[slot];
+      return {...old,assignments,bench,debrief:{...old.debrief,ratings,
+        bestSlot:old.debrief.bestSlot===slot?"":old.debrief.bestSlot}};
+    });
+    setSelectedSlot(slot);
+  }
+  function changeFormation(name:string) {
+    change(old=>{
+      const next=compositionFormation(name);if(!next)return old;
+      const valid=new Set(next.slots.map(s=>s.slot));
+      const assignments:Record<string,string>={}, removed:string[]=[];
+      for(const [slot,id] of Object.entries(old.assignments)) {
+        if(valid.has(slot))assignments[slot]=id;else removed.push(id);
+      }
+      return {...old,formation:name,assignments,bench:[...old.bench,...removed].slice(0,12),
+        debrief:{...old.debrief,ratings:{},bestSlot:""}};
+    });
+    setSelectedSlot("GK");
+  }
+  function addPlayer(name:string,number:number|null,discordId?:string) {
+    const clean=name.trim();
+    if(clean.length<2||clean.length>40){setError("Le nom doit contenir 2 à 40 caractères.");return;}
+    if(number!==null&&(!Number.isInteger(number)||number<1||number>99)){setError("Le numéro doit être compris entre 1 et 99.");return;}
+    if(!draft)return;
+    const existing=draft.players.find(p=>(discordId&&p.discordId===discordId)||normalizeName(p.name)===normalizeName(clean));
+    if(existing){
+      if(discordId&&!existing.discordId)change(old=>({...old,players:old.players.map(p=>p.id===existing.id?{...p,discordId}:p)}));
+      else setMessage("Ce joueur est déjà dans l’effectif.");
+      return;
+    }
+    if(draft.players.length>=100){setError("L’effectif est limité à 100 joueurs.");return;}
+    const player:CompositionPlayer={id:"manual:"+crypto.randomUUID(),name:clean,number,...(discordId?{discordId}:{})};
+    change(old=>({...old,players:[...old.players,player]}));
+    setMessage(clean+" ajouté à l’effectif.");
+  }
+  function saveGuestEdit() {
+    if(!editingGuest||!draft)return;
+    const name=guestName.trim(), number=guestNumber?Number(guestNumber):null;
+    if(name.length<2||name.length>40||draft.players.some(p=>p.id!==editingGuest&&normalizeName(p.name)===normalizeName(name))) {
+      setError("Choisissez un nom de 2 à 40 caractères, différent des autres joueurs.");return;
+    }
+    if(number!==null&&(!Number.isInteger(number)||number<1||number>99)) {
+      setError("Le numéro doit être compris entre 1 et 99.");return;
+    }
+    change(old=>({...old,players:old.players.map(p=>p.id===editingGuest?{...p,name,number}:p)}));
+    setEditingGuest(null);setMessage("Invité modifié dans le brouillon.");
+  }
+  async function removeGuest(id:string) {
+    if(used.has(id)) {setError("Retirez d’abord ce joueur de la composition et du banc.");return;}
+    if(!window.confirm("Retirer cet invité de la liste réutilisable ? Les anciennes sessions restent conservées."))return;
+    setBusy(true);setError("");setMessage("");
+    try {
+      await requestJson("/api/composition/players",sendJson("DELETE",{rosterId,playerId:id}));
+      change(old=>{
+        const availability={...old.availability};delete availability[id];
+        return {...old,players:old.players.filter(p=>p.id!==id),availability};
+      });
+      if(editingGuest===id)setEditingGuest(null);
+      setMessage("Invité retiré de la liste. Enregistrez le brouillon pour actualiser cette session.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function importSource(replace:boolean) {
+    if(replace && !window.confirm("Remplacer la composition du brouillon par la composition existante ?"))return;
+    setBusy(true);setError("");setMessage("");
+    try {
+      const r=await requestJson("/api/composition"+params()+"&source=1") as SessionResponse;
+      change(old=>mergeSource(old,r.data,replace));setMessage("Effectif et disponibilités importés dans le brouillon.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function save() {
+    if(!draft||!canWrite)return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      const r=await requestJson("/api/composition",sendJson("PUT",{rosterId,date,version,data:draft}));
+      setVersion(r.version);setSaved(JSON.stringify(draft));setPosts(r.posts??[]);setRemoteChanged(false);
+      if(r.warnings?.length)setError("Session enregistrée. "+r.warnings.join(" · "));
+      else setMessage("Session enregistrée. La composition publiée est actualisée si nécessaire.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function publish(kind:PublicationKind) {
+    if(!draft||dirty||!version||!canWrite)return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      await requestJson("/api/composition/publish",sendJson("POST",{rosterId,date,kind,version}));
+      const r=await requestJson("/api/composition"+params()) as SessionResponse;
+      setPosts(r.posts??[]);setMessage((kind==="composition"?"Composition":"Débrief")+" publié sur Discord.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function openPreview(kind:PublicationKind) {
+    if(!draft)return;
+    setBusy(true);setError("");
+    try {
+      const response=canWrite
+        ?await fetch("/api/composition/preview",{...sendJson("POST",{rosterId,date,kind,data:draft}),cache:"no-store"})
+        :await fetch("/api/composition/image"+params()+"&kind="+kind,{cache:"no-store"});
+      if(!response.ok){const b=await response.json().catch(()=>({}));throw new Error(b.error??"Aperçu indisponible.");}
+      const url=URL.createObjectURL(await response.blob());
+      if(previewRef.current)URL.revokeObjectURL(previewRef.current);
+      previewRef.current=url;setPreviewKind(kind);setPreview(url);
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  function closePreview(){
+    if(previewRef.current)URL.revokeObjectURL(previewRef.current);
+    previewRef.current=null;setPreview(null);
+  }
+  async function findMembers(e:React.FormEvent) {
+    e.preventDefault();setBusy(true);setError("");setMembers([]);
+    try{const r=await requestJson("/api/composition/members?"+new URLSearchParams({rosterId,q:search.trim()}));setMembers(r.members??[]);}
+    catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function configure(kind:PublicationKind) {
+    setBusy(true);setError("");setMessage("");
+    try{
+      await requestJson("/api/composition/settings",sendJson("POST",{rosterId,kind,webhook:webhooks[kind]}));
+      setWebhooks(old=>({...old,[kind]:""}));
+      const r=await requestJson("/api/composition"+params()) as SessionResponse;
+      setChannels(r.channels??[]);setBotConfigured(r.botConfigured);setMessage("Salon Discord configuré.");
+    }catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  function editDebrief(fieldName:"summary"|"staff"|"strengths"|"improvements",value:string) {
+    change(old=>({...old,debrief:{...old.debrief,[fieldName]:value}}));
+  }
+  function editRating(slot:string,patch:{rating?:number|null;comment?:string}) {
+    change(old=>({...old,debrief:{...old.debrief,ratings:{...old.debrief.ratings,
+      [slot]:{rating:old.debrief.ratings[slot]?.rating??null,comment:old.debrief.ratings[slot]?.comment??"",...patch}}}}));
+  }
+  const validCount=slots.filter(s=>draft?.assignments[s.slot]).length;
+  function publicationActions(kind:PublicationKind) {
+    const post=posts.find(p=>p.kind===kind);
+    const configured=channels.some(c=>c.kind===kind);
+    return <div className="flex flex-wrap items-center gap-2">
+      <button className={button} disabled={busy||!draft||(!canWrite&&version===0)} onClick={()=>void openPreview(kind)}><Eye size={16}/> Aperçu PNG</button>
+      {canWrite&&<button className={primary} disabled={busy||dirty||version===0||!configured||validCount!==11||(kind==="debrief"&&!draft?.debrief.summary.trim())}
+        onClick={()=>void publish(kind)}><Send size={16}/>{post?.message_id?"Actualiser Discord":"Publier sur Discord"}</button>}
+      <span className="text-xs text-slate-400">{!configured?"Salon à configurer":post?.message_id?
+        (post.last_error||post.synced_version!==version?"Synchronisation à vérifier":"Publié sur Discord"):"Pas encore publié"}</span>
+    </div>;
+  }
+  return <main className="min-h-screen bg-[#07111b] px-3 py-5 text-white sm:px-7 lg:px-10">
+    <div className="mx-auto max-w-7xl space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+        <div><p className="text-xs font-black uppercase tracking-[.22em] text-[#facc46]">ATYOM · Espace équipe</p>
+          <h1 className="mt-1 text-2xl font-black sm:text-4xl">Composition & débrief</h1>
+          <p className="mt-1 text-sm text-slate-400">Préparez le onze, les disponibilités et le bilan de la session.</p></div>
+        <form action="/api/logout" method="post"><button className={button}><LogOut size={16}/> Déconnexion</button></form>
+      </header>
+      <section className={card}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
+          <label><span className={label}>Équipe</span><select className={field} value={rosterId} disabled={busy||!rosters.length}
+            onChange={e=>{if(!dirty||window.confirm("Quitter le brouillon non enregistré ?"))setRosterId(e.target.value);}}>
+            {!rosters.length&&<option value="">Aucune équipe autorisée</option>}
+            {rosters.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
+          <label><span className={label}>Date de la session</span><input type="date" className={field} value={date} disabled={busy}
+            onChange={e=>{if(e.target.value&&(!dirty||window.confirm("Quitter le brouillon non enregistré ?")))setDate(e.target.value);}}/></label>
+          <div className="flex gap-2">
+            <button type="button" className={button} disabled={busy||loading||!rosterId}
+              onClick={()=>{if(!dirty||window.confirm("Abandonner les modifications non enregistrées ?"))void load();}}><RefreshCw size={16}/> Recharger</button>
+            {canWrite&&<button type="button" className={primary} disabled={busy||loading||!draft||(!dirty&&version>0)||remoteChanged} onClick={()=>void save()}>
+              <Save size={16}/> Enregistrer</button>}
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-slate-500">{dirty?"Brouillon non enregistré":version?"Session enregistrée":rosterId?"Session à enregistrer":"Sélectionnez une équipe"}</p>
+      </section>
+      {remoteChanged&&<p role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-sm text-amber-200">
+        Cette session a été modifiée ailleurs. Rechargez-la pour éviter d’écraser les changements.</p>}
+      {error&&<p role="alert" className="rounded-xl border border-rose-400/40 bg-rose-400/10 p-3 text-sm text-rose-200">{error}</p>}
+      {message&&<p role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 p-3 text-sm text-emerald-200">{message}</p>}
+      {loading&&<p className={card}>Chargement de la session…</p>}
+      {!loading&&draft&&roster&&<>
+        <nav className="flex flex-wrap gap-2" aria-label="Sections de la session">
+          {([["lineup","Composition",Shirt],["availability","Disponibilités",Users],["debrief","Débrief",ClipboardList],
+            ...(canConfigure?[["settings","Salons Discord",Settings2] as const]:[])] as const).map(([id,title,Icon])=>
+            <button key={id} type="button" aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}
+              className={tab===id?primary:button}><Icon size={16}/>{title}</button>)}
+        </nav>
+        {tab==="lineup"&&<>
+          <div className={card}>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <label className="min-w-40"><span className={label}>Dispositif</span>
+                <select className={field} disabled={!canWrite||busy} value={draft.formation} onChange={e=>changeFormation(e.target.value)}>
+                  {COMPOSITION_FORMATIONS.map(f=><option key={f.name} value={f.name}>{f.name}</option>)}</select></label>
+              <span className="text-sm font-bold text-[#facc46]">{validCount} / 11 titulaires</span>
+              {canWrite&&<button className={button} disabled={busy} onClick={()=>void importSource(true)}><RefreshCw size={16}/> Importer la composition existante</button>}
+            </div>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,.8fr)]">
+            <TacticalPitch rosterName={roster.name} formation={draft.formation} theme={{primary:roster.primary,secondary:roster.secondary}}
+              spots={slots.map(s=>({...s,name:byId.get(draft.assignments[s.slot])?.name,number:byId.get(draft.assignments[s.slot])?.number}))}
+              selectedSlot={selectedSlot} onSelect={setSelectedSlot}/>
+            <div className="space-y-4">
+              <section className={card}>
+                <h2 className="text-lg font-black">Choisir un joueur</h2>
+                <p className="mt-1 text-xs text-slate-400">Sélectionnez un poste sur le terrain ou dans la liste.</p>
+                <label className="mt-4 block"><span className={label}>Poste</span><select className={field} value={selectedSlot}
+                  onChange={e=>setSelectedSlot(e.target.value)}>{slots.map(s=><option key={s.slot} value={s.slot}>
+                    {s.slot} · {byId.get(draft.assignments[s.slot])?.name??"Libre"}</option>)}</select></label>
+                <label className="mt-3 block"><span className={label}>Joueur du poste {selectedSlot}</span>
+                  <select className={field} disabled={!canWrite||busy} value={selectedPlayer} onChange={e=>choose(selectedSlot,e.target.value)}>
+                    <option value="">Poste libre</option>
+                    {draft.players.map(p=><option key={p.id} value={p.id}
+                      disabled={Object.entries(draft.assignments).some(([s,id])=>s!==selectedSlot&&id===p.id)}>
+                      {p.name}{p.number?" · #"+p.number:""} · {availabilityLabels[draft.availability[p.id]??"unknown"]}</option>)}
+                  </select></label>
+              </section>
+              <section className={card}>
+                <h2 className="text-lg font-black">Remplaçants</h2>
+                {canWrite&&<div className="mt-3 flex gap-2"><select className={field} value={benchChoice} onChange={e=>setBenchChoice(e.target.value)}>
+                  <option value="">Choisir un joueur</option>{draft.players.filter(p=>!used.has(p.id)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
+                  <button className={button} disabled={!benchChoice||draft.bench.length>=12||busy} onClick={()=>{
+                    if(!used.has(benchChoice))change(old=>({...old,bench:[...old.bench,benchChoice]}));setBenchChoice("");
+                  }}>Ajouter</button></div>}
+                <ul className="mt-3 space-y-2">{draft.bench.map(id=><li key={id} className="flex items-center justify-between rounded-lg bg-black/20 px-3 py-2 text-sm">
+                  {byId.get(id)?.name??"Joueur"}{canWrite&&<button className="text-xs text-rose-300" onClick={()=>change(old=>({...old,bench:old.bench.filter(x=>x!==id)}))}>Retirer</button>}</li>)}</ul>
+              </section>
+              <section className={card}><h2 className="text-lg font-black">Publication Compo</h2>
+                <div className="mt-3">{publicationActions("composition")}</div></section>
+            </div>
+          </div>
+        </>}
+        {tab==="availability"&&<div className="space-y-4">
+          <section className={card}>
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-black">Disponibilités de la session</h2>
+              <p className="text-xs text-slate-400">Les statuts servent à choisir les titulaires et remplaçants.</p></div>
+              {canWrite&&<button className={button} disabled={busy} onClick={()=>void importSource(false)}><RefreshCw size={16}/> Importer effectif et dispos</button>}</div>
+            <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {draft.players.map(p=><div key={p.id} className="rounded-xl border border-white/10 bg-black/15 p-3">
+                <label><span className={label}>{p.name}{p.number?" · #"+p.number:""}</span>
+                  <select className={field} disabled={!canWrite||busy} value={draft.availability[p.id]??"unknown"}
+                    onChange={e=>change(old=>({...old,availability:{...old.availability,[p.id]:e.target.value as Availability}}))}>
+                    {AVAILABILITY.map(a=><option key={a} value={a}>{availabilityLabels[a]}</option>)}</select>
+                </label>
+                {canWrite&&p.id.startsWith("manual:")&&<div className="mt-2 flex gap-3 text-xs">
+                  <button className="text-sky-300" disabled={busy} onClick={()=>{setEditingGuest(p.id);setGuestName(p.name);setGuestNumber(p.number?String(p.number):"");}}>Modifier</button>
+                  <button className="text-rose-300 disabled:opacity-40" disabled={busy||used.has(p.id)} onClick={()=>void removeGuest(p.id)}>Retirer</button>
+                </div>}
+              </div>)}
+            </div>
+          </section>
+          {canWrite&&editingGuest&&<section className={card}>
+            <h2 className="text-lg font-black">Modifier l’invité</h2>
+            <form className="mt-3 grid gap-3 sm:grid-cols-[1fr_110px_auto]" onSubmit={e=>{e.preventDefault();saveGuestEdit();}}>
+              <input className={field} aria-label="Nom de l’invité" required minLength={2} maxLength={40} value={guestName} onChange={e=>setGuestName(e.target.value)}/>
+              <input className={field} aria-label="Numéro de l’invité" type="number" min={1} max={99} placeholder="N°" value={guestNumber} onChange={e=>setGuestNumber(e.target.value)}/>
+              <div className="flex gap-2"><button className={primary} disabled={busy}>Valider</button>
+                <button type="button" className={button} onClick={()=>setEditingGuest(null)}>Annuler</button></div>
+            </form>
+          </section>}
+          {canWrite&&<section className={card}>
+            <h2 className="text-lg font-black">Ajouter un joueur</h2>
+            <p className="mt-1 text-xs text-slate-400">Ajoutez aussi les invités qui n’ont pas encore joué pour le club.</p>
+            <form className="mt-3 grid gap-3 sm:grid-cols-[1fr_110px_auto]" onSubmit={e=>{e.preventDefault();
+              addPlayer(manualName,manualNumber?Number(manualNumber):null);setManualName("");setManualNumber("");}}>
+              <input className={field} aria-label="Nom du joueur" placeholder="Pseudo du joueur" minLength={2} maxLength={40} required value={manualName} onChange={e=>setManualName(e.target.value)}/>
+              <input className={field} aria-label="Numéro du joueur" type="number" min={1} max={99} placeholder="N°" value={manualNumber} onChange={e=>setManualNumber(e.target.value)}/>
+              <button className={primary} disabled={busy}>Ajouter</button>
+            </form>
+            {botConfigured&&<form className="mt-4 flex gap-2" onSubmit={findMembers}>
+              <input className={field} aria-label="Recherche Discord" placeholder="Rechercher un pseudo Discord" minLength={2} maxLength={40} value={search} onChange={e=>setSearch(e.target.value)}/>
+              <button className={button} disabled={busy||search.trim().length<2}>Rechercher</button>
+            </form>}
+            {botConfigured&&members.length>0&&<div className="mt-3 space-y-2">{members.map(m=><div key={m.id} className="flex items-center justify-between gap-2 text-sm">
+              {m.name}<button className={button} onClick={()=>{addPlayer(m.name,null,m.id);setMembers([]);}}>Ajouter</button></div>)}</div>}
+            {!botConfigured&&<p className="mt-4 text-xs text-slate-500">La recherche Discord nécessite un bot configuré. La saisie manuelle reste disponible.</p>}
+          </section>}
+        </div>}
+        {tab==="debrief"&&<div className="space-y-4">
+          <section className={card}>
+            <h2 className="text-xl font-black text-[#facc46]">{roster.id==="gx-nova-legacy"?"L’Œil de NØVA":"Débrief de session"}</h2>
+            <p className="mt-1 text-sm text-slate-400">Rédigez le bilan et les appréciations avant de générer le visuel.</p>
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {([["summary","Bilan collectif"],["staff","Message du staff"],["strengths","Points forts"],["improvements","Axes de progrès"]] as const).map(([key,title])=>
+                <label key={key}><span className={label}>{title}</span><textarea className={field} rows={4} maxLength={600}
+                  disabled={!canWrite||busy} value={draft.debrief[key]} onChange={e=>editDebrief(key,e.target.value)}/></label>)}
+            </div>
+            <label className="mt-4 block"><span className={label}><Star size={14} className="mr-1 inline text-yellow-400"/> Homme de la session</span>
+              <select className={field} value={draft.debrief.bestSlot} disabled={!canWrite||busy} onChange={e=>change(old=>({...old,debrief:{...old.debrief,bestSlot:e.target.value}}))}>
+                <option value="">À désigner</option>{slots.filter(s=>draft.assignments[s.slot]).map(s=><option key={s.slot} value={s.slot}>
+                  {byId.get(draft.assignments[s.slot])?.name} · {s.slot}</option>)}</select></label>
+          </section>
+          <section className={card}>
+            <h2 className="text-lg font-black">Appréciations individuelles</h2>
+            <div className="mt-3 space-y-3">{slots.filter(s=>draft.assignments[s.slot]).map(s=><div key={s.slot}
+              className="grid gap-2 rounded-xl border border-white/10 bg-black/15 p-3 sm:grid-cols-[minmax(120px,1fr)_90px_minmax(0,3fr)] sm:items-start">
+              <p className="pt-2 text-sm font-bold"><span className="mr-2 text-xs text-yellow-400">{s.slot}</span>{byId.get(draft.assignments[s.slot])?.name}</p>
+              <label><span className={label}>Note /10</span><input type="number" className={field} min={0} max={10} step={0.5}
+                disabled={!canWrite||busy} value={draft.debrief.ratings[s.slot]?.rating??""}
+                onChange={e=>{const value=e.target.value===""?null:Number(e.target.value);if(value===null||(value>=0&&value<=10&&Number.isInteger(value*2)))editRating(s.slot,{rating:value});}}/></label>
+              <label><span className={label}>Appréciation</span><textarea className={field} rows={2} maxLength={240} disabled={!canWrite||busy}
+                value={draft.debrief.ratings[s.slot]?.comment??""} onChange={e=>editRating(s.slot,{comment:e.target.value})}/></label>
+            </div>)}</div>
+            {!validCount&&<p className="mt-3 text-sm text-slate-400">Ajoutez d’abord les titulaires dans la composition.</p>}
+          </section>
+          <section className={card}><h2 className="mb-3 text-lg font-black">Publication Débrief</h2>{publicationActions("debrief")}</section>
+        </div>}
+        {tab==="settings"&&canConfigure&&<section className={card}>
+          <h2 className="text-lg font-black">Salons Discord de {roster.name}</h2>
+          <p className="mt-1 text-sm text-slate-400">Collez les webhooks des salons correspondants. Les adresses sont chiffrées côté serveur.</p>
+          {(["composition","debrief"] as const).map(kind=><form key={kind} className="mt-4 space-y-2" onSubmit={e=>{e.preventDefault();void configure(kind);}}>
+            <label><span className={label}>{kind==="composition"?"Salon Compo":"Salon Débrief"} · {channels.some(c=>c.kind===kind)?"Configuré":"À configurer"}</span>
+              <input type="password" autoComplete="off" className={field} required placeholder="https://discord.com/api/webhooks/…"
+                value={webhooks[kind]} onChange={e=>setWebhooks(old=>({...old,[kind]:e.target.value}))}/></label>
+            <button className={button} disabled={busy||!webhooks[kind]}>Enregistrer le webhook</button>
+          </form>)}
+          <p className="mt-4 text-xs text-slate-500">La recherche de membres utilise le serveur Discord du webhook Compo et la variable serveur DISCORD_BOT_TOKEN. Changer de webhook crée une nouvelle publication lors du prochain envoi.</p>
+        </section>}
+      </>}
+    </div>
+    {preview&&<div role="dialog" aria-modal="true" aria-label="Aperçu du visuel" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3">
+      <div className="max-h-[95vh] w-full max-w-5xl overflow-auto rounded-2xl border border-white/15 bg-[#0b1622] p-3">
+        <div className="mb-3 flex justify-end gap-2"><a className={button} href={preview} download={previewKind+"-"+date+".png"}><Download size={16}/> Télécharger</a>
+          <button className={primary} onClick={closePreview}>Fermer</button></div>
+        <img src={preview} alt={"Aperçu "+(previewKind==="composition"?"de la composition":"du débrief")} className="mx-auto h-auto max-h-[78vh] max-w-full object-contain"/>
+      </div>
+    </div>}
+  </main>;
+}
