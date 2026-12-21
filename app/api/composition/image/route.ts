@@ -1,5 +1,6 @@
 import { compositionAccess, json, readSession } from "@/lib/composition/server";
 import { validSessionDate } from "@/lib/composition/model";
+import { readConfirmations } from "@/lib/composition/confirmation-server";
 import { renderCompositionImage } from "@/lib/composition/render";
 export const dynamic="force-dynamic";
 export const maxDuration=60;
@@ -12,7 +13,8 @@ export async function GET(request:Request) {
   try {
     const session=await readSession(rosterId,date);
     if(!session) return json({error:"Session introuvable."},404);
-    const bytes=await renderCompositionImage(auth.roster!,date,kind,session.payload);
+    const confirmations=kind==="composition"?await readConfirmations(rosterId,date,session.payload):{};
+    const bytes=await renderCompositionImage(auth.roster!,date,kind,session.payload,confirmations);
     return new Response(bytes as BodyInit,{headers:{"Content-Type":"image/png","Cache-Control":"private, no-store"}});
   } catch { return json({error:"Génération du visuel impossible."},500); }
 }

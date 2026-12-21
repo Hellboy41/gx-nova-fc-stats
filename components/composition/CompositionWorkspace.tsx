@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, Download, Eye, Home, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Trophy, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import Link from "next/link";
+import { PresenceLinks } from "@/components/composition/PresenceLinks";
+import type { Confirmations } from "@/lib/composition/confirmation";
 import { MvpPanel } from "@/components/composition/MvpPanel";
 import { SessionCalendar } from "@/components/composition/SessionCalendar";
 import type { SessionListItem } from "@/lib/composition/session-list";
@@ -20,7 +22,7 @@ type Channel={kind:PublicationKind;channel_id:string;guild_id:string};
 type DiscordAvailability={configured:boolean;botReady:boolean;requestId:string|null;messageId:string|null;
   closesAt:string|null;revision:string;responses:{discordId:string;name:string;status:Exclude<Availability,"unknown">;updatedAt:string}[]};
 type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
-  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability};
+  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability;confirmations?:Confirmations};
 type Member={id:string;name:string};
 type Tab="lineup"|"availability"|"debrief"|"mvp"|"settings";
 const availabilityLabels:Record<Availability,string>={
@@ -80,6 +82,7 @@ export function CompositionWorkspace() {
   const [rosters,setRosters]=useState<Roster[]>([]);
   const [homePath,setHomePath]=useState("/");
   const [sessions,setSessions]=useState<SessionListItem[]>([]);
+  const [confirmations,setConfirmations]=useState<Confirmations>({});
   const [sessionsError,setSessionsError]=useState("");
   const [listRevision,setListRevision]=useState(0);
   const [rosterId,setRosterId]=useState("");
@@ -158,7 +161,7 @@ export function CompositionWorkspace() {
     const token=++generation.current;
     setLoading(true);setError("");setMessage("");setRemoteChanged(false);setDraft(null);
     setMembers([]);setSearch("");setManualName("");setManualNumber("");setBenchChoice("");setEditingGuest(null);
-    setDiscordAvailability(null);setDiscordUpdated(false);setResponseLinks({});
+    setDiscordAvailability(null);setDiscordUpdated(false);setResponseLinks({});setConfirmations({});
     try {
       const result=await requestJson("/api/composition"+params()) as SessionResponse;
       if(token!==generation.current)return;
@@ -173,7 +176,7 @@ export function CompositionWorkspace() {
       }
       setDraft(data);setSaved(result.needsSave?"":JSON.stringify(data));setVersion(loadedVersion);
       setPosts(result.posts??[]);setChannels(result.channels??[]);
-      setDiscordAvailability(result.discordAvailability??null);
+      setDiscordAvailability(result.discordAvailability??null);setConfirmations(result.confirmations??{});
       setCanWrite(result.canWrite);setCanConfigure(result.canConfigure);setBotConfigured(result.botConfigured);
       setSelectedSlot("GK");
     } catch(e){if(token===generation.current)setError(errorText(e));}
@@ -193,6 +196,7 @@ export function CompositionWorkspace() {
         if(!active)return;
         const responsesChanged=r.discordAvailability?.revision!==discordAvailability?.revision;
         if(r.discordAvailability) setDiscordAvailability(r.discordAvailability);
+        setConfirmations(r.confirmations??{});
         if(r.version===version&&!responsesChanged)return;
         if(dirty){
           if(r.version!==version) setRemoteChanged(true);
@@ -310,9 +314,10 @@ export function CompositionWorkspace() {
     if(!draft||dirty||!version||!canWrite)return;
     setBusy(true);setError("");setMessage("");
     try{
-      await requestJson("/api/composition/publish",sendJson("POST",{rosterId,date,kind,version}));
+      const published=await requestJson("/api/composition/publish",sendJson("POST",{rosterId,date,kind,version}));
       const r=await requestJson("/api/composition"+params()) as SessionResponse;
-      setPosts(r.posts??[]);setListRevision(n=>n+1);setMessage((kind==="composition"?"Composition":"Débrief")+" publié sur Discord.");
+      setPosts(r.posts??[]);setListRevision(n=>n+1);setMessage((kind==="composition"?"Composition":"Débrief")+" publié sur Discord."+
+        (published.previousMessageRetained?" L’ancienne publication est conservée dans son salon.":""));
     } catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   async function openPreview(kind:PublicationKind) {
@@ -502,7 +507,8 @@ export function CompositionWorkspace() {
             <TacticalPitch rosterName={roster.id==="gx-nova-legacy"?"AY NOVA":roster.name} formation={draft.formation}
               nova={roster.id==="gx-nova-legacy"} logoUrl={roster.id==="gx-nova-legacy"?"/branding/ay-nova.webp":null}
               theme={roster.id==="gx-nova-legacy"?{primary:"#9b69ff",secondary:"#56d6ff"}:{primary:roster.primary,secondary:roster.secondary}}
-              spots={slots.map(s=>({...s,name:byId.get(draft.assignments[s.slot])?.name,number:byId.get(draft.assignments[s.slot])?.number}))}
+              spots={slots.map(s=>({...s,name:byId.get(draft.assignments[s.slot])?.name,number:byId.get(draft.assignments[s.slot])?.number,
+                confirmation:confirmations[draft.assignments[s.slot]]}))}
               selectedSlot={selectedSlot} onSelect={setSelectedSlot}/>
             <div className="space-y-4">
               <section className={card}>
@@ -536,6 +542,12 @@ export function CompositionWorkspace() {
                 <div className="mt-3">{publicationActions("composition")}</div></section>
             </div>
           </div>
+          <PresenceLinks key={rosterId+":"+date} rosterId={rosterId} data={draft} confirmations={confirmations}
+            canWrite={canWrite} botReady={botConfigured&&!previewMode} onLink={(id,member)=>{
+              if(draft.players.some(p=>p.discordId===member.id&&p.id!==id)) {setError("Ce compte est déjà associé.");return;}
+              change(old=>({...old,players:old.players.map(p=>p.id===id?{...p,discordId:member.id}:p)}));
+              setMessage("Compte associé. Enregistre la session pour activer la confirmation.");
+            }}/>
           <section className={card}>
             <h2 className="text-xl font-black text-[#b9a2ff]">Message de publication</h2>
             <p className="mt-1 text-sm text-slate-400">Ces informations accompagnent l’affiche dans le salon Compo.</p>

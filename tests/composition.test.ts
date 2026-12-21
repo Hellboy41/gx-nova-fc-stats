@@ -155,3 +155,36 @@ test("le sondage MVP limite les candidats à la composition et affiche les ex æ
   assert.equal(closed.components.length,0);
   assert.match(closed.embeds[0].description,/Ex æquo/);
 });
+
+import { confirmationButtons, selectedConfirmations } from "@/lib/composition/confirmation";
+test("les confirmations suivent le joueur associé et les postes sélectionnés",()=>{
+  const data=fixture();
+  data.players[0].discordId="123456789012345678";
+  const rows=[
+    {player_key:data.players[0].id,discord_id:"123456789012345678",status:"confirmed"},
+    {player_key:data.players[1].id,discord_id:"223456789012345678",status:"declined"},
+    {player_key:data.players[2].id,discord_id:"323456789012345678",status:"confirmed"},
+  ];
+  const links={"223456789012345678":data.players[1].id,"323456789012345678":data.players[2].id};
+  assert.deepEqual(selectedConfirmations(data,rows,links),{
+    [data.players[0].id]:"confirmed",[data.players[1].id]:"declined",[data.players[2].id]:"confirmed",
+  });
+  const changed={...data,assignments:{...data.assignments}};
+  delete changed.assignments[formation.slots[2].slot];
+  assert.equal(selectedConfirmations(changed,rows,links)[data.players[2].id],undefined);
+  assert.equal(selectedConfirmations(data,rows,{"223456789012345678":data.players[2].id})[data.players[1].id],undefined);
+  const buttons=confirmationButtons("00000000-0000-0000-0000-000000000001",false)[0].components;
+  assert.equal(buttons.length,2);
+  assert.ok(buttons[0].custom_id.endsWith(":confirmed"));
+  assert.ok(buttons[1].custom_id.endsWith(":declined"));
+  assert.ok(confirmationButtons("test",true)[0].components.every(b=>b.disabled));
+});
+test("le visuel de composition affiche les confirmations",async()=>{
+  const data=fixture();
+  const plain=await renderCompositionImage(roster,"2026-12-21","composition",data);
+  const marked=await renderCompositionImage(roster,"2026-12-21","composition",data,{
+    [data.players[0].id]:"confirmed",[data.players[1].id]:"declined",
+  });
+  assert.notDeepEqual(marked,plain);
+  if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-confirmations.png",marked);
+});

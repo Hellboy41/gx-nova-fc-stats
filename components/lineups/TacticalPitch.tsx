@@ -1,7 +1,8 @@
 "use client";
 import { Shirt } from "lucide-react";
+import type { ConfirmationStatus } from "@/lib/composition/confirmation";
 
-export type PitchPlayer = {slot:string;x:number;y:number;name?:string;number?:number|null;rating?:number|null};
+export type PitchPlayer = {slot:string;x:number;y:number;name?:string;number?:number|null;rating?:number|null;confirmation?:ConfirmationStatus};
 export type PitchTheme={primary:string;secondary:string};
 type Props={rosterName:string;formation:string;spots:PitchPlayer[];theme:PitchTheme;logoUrl?:string|null;selectedSlot?:string|null;onSelect?:(slot:string)=>void;compact?:boolean;nova?:boolean};
 const safe=(value:string)=>/^#[\da-f]{6}$/i.test(value)?value:"#facc15";
@@ -44,6 +45,9 @@ export function TacticalPitch({rosterName,formation,spots,theme,logoUrl,selected
        {spot.number?<span className="text-lg font-black tabular-nums sm:text-xl" style={{color:secondary}}>{spot.number}</span>:
         <span className="text-xs font-black sm:text-sm" style={{color:primary}}>{spot.name?initials(spot.name):"+"}</span>}
        <span className="absolute -right-2 -top-2 rounded-md border border-black/60 px-1.5 py-0.5 text-[9px] font-black tracking-tighter text-black" style={{backgroundColor:primary}}>{spot.slot}</span>
+       {spot.confirmation&&<span className={"absolute -bottom-2 -right-2 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white text-sm font-black text-white "+
+         (spot.confirmation==="confirmed"?"bg-emerald-600":"bg-rose-600")}
+         aria-label={spot.confirmation==="confirmed"?"Présence confirmée":"Absence confirmée"}>{spot.confirmation==="confirmed"?"✓":"✕"}</span>}
       </div>
       <span className="max-w-full truncate rounded-lg border border-white/15 bg-[#02080E]/90 px-2 py-1.5 text-[10px] font-black text-white shadow-lg sm:text-xs" title={spot.name||"Poste libre"}>
        {spot.name||"Libre"}
