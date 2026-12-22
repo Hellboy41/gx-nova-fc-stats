@@ -10,6 +10,7 @@ import { presenceEmbed } from "@/lib/composition/presence-presentation";
 import { readPresenceNames } from "@/lib/composition/presence-names";
 import { parisDeadline } from "@/lib/composition/availability-discord";
 import type { AtyomRoster } from "@/lib/platform/rosters";
+import { deliverDiscordMessage } from "@/lib/composition/discord-delivery";
 
 type Channel = { webhook_ciphertext:string|null; delivery_mode:"webhook"|"bot"; guild_id:string; channel_id:string };
 export async function channelSettings(rosterId:string) {
@@ -128,6 +129,8 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     const latestPost=await query();
     if(latestPost.error || !latestPost.data) throw new Error("Publication indisponible.");
     post=latestPost.data;
+    if(onlyExisting && post.message_id && (post.webhook_id!==parsed.id || post.channel_id!==config.channel_id))
+      throw new Error("Le mode ou le salon a changé. Publie manuellement la composition avec le bot.");
     const latestSession=await readSession(roster.id,date);
     if(!latestSession) throw new Error("Session introuvable.");
     ready(kind,latestSession.payload);
@@ -144,9 +147,18 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
       Date.parse(parisDeadline(date,announcementOf(latestSession.payload).deadlineTime))<=Date.now()):undefined;
     const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload,confirmations);
     const presence=kind==="composition"?presenceEmbed(latestSession.payload,confirmations,names):undefined;
-    let id=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
-    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload,botChannel,buttons,presence);
-    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload,botChannel,buttons,presence);
+    const existingId=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
+    const delivery=await deliverDiscordMessage(existingId,onlyExisting,(method,id)=>
+      send(parsed.apiUrl,method,id,bytes,roster,date,kind,latestSession.payload,botChannel,buttons,presence));
+    if(delivery.missing) {
+      const {error}=await admin.from("team_composition_posts").update({
+        message_id:null,synced_version:0,confirmation_hash:null,sync_lock_until:null,
+        last_error:"Message Discord introuvable. Une publication manuelle est nécessaire.",updated_at:new Date().toISOString(),
+      }).eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).eq("sync_lock_until",until);
+      if(error) throw error;
+      return {skipped:true,missing:true};
+    }
+    const id=delivery.id;
     const {error}=await admin.from("team_composition_posts").update({
       channel_id:config.channel_id,webhook_id:parsed.id,message_id:id,synced_version:latestSession.version,
       last_error:null,sync_lock_until:null,confirmation_hash:kind==="composition"?hash:null,updated_at:new Date().toISOString(),

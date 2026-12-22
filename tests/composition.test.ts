@@ -349,3 +349,59 @@ test("les suggestions privilégient les postes connus et le remplacement efface 
   assert.equal(data.assignments[slot],old);
   assert.equal(replaceStarter(data,slot,Object.values(data.assignments)[1]),null);
 });
+
+import { deliverDiscordMessage } from "@/lib/composition/discord-delivery";
+import { compositionPublicationChanged } from "@/lib/composition/publication-changes";
+
+test("enregistrer uniquement le débrief ne modifie pas la publication Compo",()=>{
+  const before=fixture(), after=structuredClone(before);
+  after.debrief.summary="Nouveau bilan";
+  after.debrief.ratings[formation.slots[0].slot]={rating:9,comment:"Nouvelle note"};
+  after.availability[after.players[0].id]="absent";
+  after.players.reverse();
+  after.players.push({id:"guest:1",name:"Invité",number:null});
+  assert.equal(compositionPublicationChanged(before,after),false);
+  after.players.find(p=>p.id===before.players[0].id)!.name="Nouveau pseudo";
+  assert.equal(compositionPublicationChanged(before,after),true);
+});
+
+test("les changements du onze, du banc et de l’annonce restent synchronisables",()=>{
+  const before=fixture(), slot=formation.slots[0].slot;
+  const lineup=structuredClone(before);
+  [lineup.assignments[slot],lineup.assignments[formation.slots[1].slot]]=
+    [lineup.assignments[formation.slots[1].slot],lineup.assignments[slot]];
+  assert.equal(compositionPublicationChanged(before,lineup),true);
+  const bench=structuredClone(before);
+  bench.players.push({id:"guest:1",name:"Invité",number:null});
+  bench.bench.push("guest:1");
+  assert.equal(compositionPublicationChanged(before,bench),true);
+  const announcement=structuredClone(before);
+  announcement.announcement={...defaultAnnouncement(),meetingTime:"21:00"};
+  assert.equal(compositionPublicationChanged(before,announcement),true);
+});
+
+test("une synchronisation automatique ne recrée jamais un message supprimé",async()=>{
+  const calls:string[]=[];
+  const send=async(method:"POST"|"PATCH",id:string|null)=>{calls.push(method+":"+(id??""));return null;};
+  assert.deepEqual(await deliverDiscordMessage("123",true,send),{id:null,missing:true});
+  assert.deepEqual(calls,["PATCH:123"]);
+  calls.length=0;
+  assert.deepEqual(await deliverDiscordMessage(null,true,send),{id:null,missing:true});
+  assert.deepEqual(calls,[]);
+});
+
+test("seule une publication manuelle peut recréer un message supprimé",async()=>{
+  const calls:string[]=[];
+  const send=async(method:"POST"|"PATCH",id:string|null)=>{
+    calls.push(method+":"+(id??""));return method==="POST"?"456":null;
+  };
+  assert.deepEqual(await deliverDiscordMessage("123",false,send),{id:"456",missing:false});
+  assert.deepEqual(calls,["PATCH:123","POST:"]);
+  calls.length=0;
+  assert.deepEqual(await deliverDiscordMessage(null,false,send),{id:"456",missing:false});
+  assert.deepEqual(calls,["POST:"]);
+  calls.length=0;
+  assert.deepEqual(await deliverDiscordMessage("123",true,async(method,id)=>{calls.push(method);return id;}),
+    {id:"123",missing:false});
+  assert.deepEqual(calls,["PATCH"]);
+});

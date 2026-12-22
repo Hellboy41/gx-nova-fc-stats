@@ -7,6 +7,7 @@ import { builtInPublicationDefault, readPublicationDefault } from "@/lib/composi
 import { readLineupDefault } from "@/lib/composition/lineup-default-server";
 import { applyLineupDefault } from "@/lib/composition/lineup-default";
 import { applyAvailability, readAvailability, saveDiscordLinks } from "@/lib/composition/availability-discord";
+import { compositionPublicationChanged } from "@/lib/composition/publication-changes";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -63,6 +64,10 @@ export async function PUT(request:Request) {
     if(auth.error) return auth.error;
     const data=validateComposition(b.data);
     if(!data) return json({error:"Composition invalide. Vérifie les joueurs, postes et notes."},400);
+    const previous=b.version>0?await readSession(b.rosterId,b.date):null;
+    if(b.version>0 && (!previous || previous.version!==b.version))
+      return json({error:"Cette session a été modifiée ailleurs. Recharge-la."},409);
+    const compositionChanged=previous?compositionPublicationChanged(previous.payload,data):false;
     const admin=createAdminClient(), version=b.version+1, now=new Date().toISOString();
     if(b.version===0) {
       const {error}=await admin.from("team_composition_sessions").insert({
@@ -93,9 +98,17 @@ export async function PUT(request:Request) {
     try {
       const posts=await readPosts(b.rosterId,b.date);
       const post=posts.find(p=>p.kind==="composition" && p.message_id);
-      if(post) {
-        try { await syncCompositionPost(auth.roster!,b.date,"composition",true); }
-        catch(e) { warnings.push("Compo · "+(e instanceof Error?e.message:"Synchronisation impossible.")); }
+      if(post && compositionChanged) {
+        try {
+          const result=await syncCompositionPost(auth.roster!,b.date,"composition",true);
+          if("missing" in result && result.missing) warnings.push("Le message Compo a été supprimé de Discord. Aucune republication automatique.");
+        } catch(e) { warnings.push("Compo · "+(e instanceof Error?e.message:"Synchronisation impossible.")); }
+      } else if(post && previous) {
+        // Le débrief seul laisse la compo inchangée. Conserver l’état de synchronisation si elle était à jour.
+        const advanced=await admin.from("team_composition_posts").update({synced_version:version})
+          .eq("roster_id",b.rosterId).eq("session_date",b.date).eq("kind","composition")
+          .eq("synced_version",b.version).is("last_error",null).is("sync_lock_until",null).not("message_id","is",null);
+        if(advanced.error) warnings.push("État de synchronisation Compo indisponible.");
       }
     } catch { warnings.push("État Discord indisponible. Vérifie la publication."); }
     const posts=await readPosts(b.rosterId,b.date).catch(()=>[]);
