@@ -600,7 +600,7 @@ export function CompositionWorkspace() {
                 <div className="mt-3">{publicationActions("composition")}</div></section>
             </div>
           </div>
-          <PresenceLinks key={rosterId+":"+date} rosterId={rosterId} data={draft} confirmations={confirmations}
+          <PresenceLinks key={rosterId+":"+date} rosterId={rosterId} date={date} data={draft} confirmations={confirmations}
             canWrite={canWrite} botReady={botConfigured&&!previewMode} onLink={(id,member)=>{
               if(draft.players.some(p=>p.discordId===member.id&&p.id!==id)) {setError("Ce compte est déjà associé.");return;}
               change(old=>({...old,players:old.players.map(p=>p.id===id?{...p,discordId:member.id}:p)}));
