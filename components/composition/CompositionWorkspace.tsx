@@ -15,6 +15,7 @@ import {
   type Availability, type Composition, type CompositionPlayer, type PublicationKind, type Rating,
 } from "@/lib/composition/model";
 import { formatAnnouncement, messageTemplateOf, validateAnnouncement, type Announcement } from "@/lib/composition/announcement";
+import { applyLineupDefault as applyStoredLineup, validateLineupDefault, type LineupDefault } from "@/lib/composition/lineup-default";
 
 type Roster={id:string;name:string;primary:string;secondary:string};
 type Post={kind:PublicationKind;message_id:string|null;synced_version:number;last_error:string|null};
@@ -22,7 +23,8 @@ type Channel={kind:PublicationKind;channel_id:string;guild_id:string};
 type DiscordAvailability={configured:boolean;botReady:boolean;requestId:string|null;messageId:string|null;
   closesAt:string|null;revision:string;responses:{discordId:string;name:string;status:Exclude<Availability,"unknown">;updatedAt:string}[]};
 type SessionResponse={data:Composition;version:number;posts:Post[];channels:Channel[];botConfigured:boolean;
-  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability;confirmations?:Confirmations;publicationDefault?:Announcement};
+  canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability;confirmations?:Confirmations;publicationDefault?:Announcement;
+  lineupDefault?:LineupDefault|null;lineupDefaultApplied?:boolean;lineupDefaultWarning?:string|null};
 type Member={id:string;name:string};
 type Tab="lineup"|"availability"|"debrief"|"mvp"|"settings";
 const availabilityLabels:Record<Availability,string>={
@@ -85,6 +87,8 @@ export function CompositionWorkspace() {
   const [confirmations,setConfirmations]=useState<Confirmations>({});
   const [publicationDefault,setPublicationDefault]=useState<Announcement|null>(null);
   const [publicationFeedback,setPublicationFeedback]=useState<{text:string;error:boolean}|null>(null);
+  const [lineupDefault,setLineupDefault]=useState<LineupDefault|null>(null);
+  const [lineupFeedback,setLineupFeedback]=useState<{text:string;error:boolean}|null>(null);
   const [sessionsError,setSessionsError]=useState("");
   const [sessionActionNotice,setSessionActionNotice]=useState("");
   const [sessionActionError,setSessionActionError]=useState("");
@@ -186,22 +190,26 @@ export function CompositionWorkspace() {
     setLoading(true);setError("");setMessage("");setRemoteChanged(false);setDraft(null);
     setMembers([]);setSearch("");setManualName("");setManualNumber("");setBenchChoice("");setEditingGuest(null);
     setDiscordAvailability(null);setDiscordUpdated(false);setResponseLinks({});setConfirmations({});setPublicationDefault(null);setPublicationFeedback(null);
+    setLineupDefault(null);setLineupFeedback(null);
     try {
       const result=await requestJson("/api/composition"+params()) as SessionResponse;
       if(token!==generation.current)return;
-      let data=result.data, loadedVersion=result.version;
+      let data=result.data, loadedVersion=result.version, restoredPreview=false;
       setPreviewMode(Boolean(result.previewMode));setPreviewOwner(result.previewOwner??"");
       if(result.previewMode&&result.previewOwner) {
         try {
           const stored=sessionStorage.getItem(previewKey(result.previewOwner,rosterId,date));
           const parsed=stored?JSON.parse(stored):null, restored=validateComposition(parsed?.data);
-          if(restored&&Number.isSafeInteger(parsed.version)&&parsed.version>0) {data=restored;loadedVersion=parsed.version;}
+          if(restored&&Number.isSafeInteger(parsed.version)&&parsed.version>0) {data=restored;loadedVersion=parsed.version;restoredPreview=true;}
         } catch { /* Le navigateur peut bloquer le stockage de session. */ }
       }
       setDraft(data);setSaved(result.needsSave?"":JSON.stringify(data));setVersion(loadedVersion);
       setPosts(result.posts??[]);setChannels(result.channels??[]);
       setDiscordAvailability(result.discordAvailability??null);setConfirmations(result.confirmations??{});
       setPublicationDefault(result.publicationDefault??null);
+      setLineupDefault(result.lineupDefault??null);
+      if(result.lineupDefaultWarning) setLineupFeedback({text:result.lineupDefaultWarning,error:true});
+      else if(result.lineupDefaultApplied&&!restoredPreview) setLineupFeedback({text:"Composition par défaut appliquée à cette nouvelle session.",error:false});
       setCanWrite(result.canWrite);setCanConfigure(result.canConfigure);setBotConfigured(result.botConfigured);
       setSelectedSlot("GK");
     } catch(e){if(token===generation.current)setError(errorText(e));}
@@ -223,6 +231,7 @@ export function CompositionWorkspace() {
         if(r.discordAvailability) setDiscordAvailability(r.discordAvailability);
         setConfirmations(r.confirmations??{});
         if(r.publicationDefault) setPublicationDefault(r.publicationDefault);
+        setLineupDefault(r.lineupDefault??null);
         if(r.version===version&&!responsesChanged)return;
         if(dirty){
           if(r.version!==version) setRemoteChanged(true);
@@ -433,6 +442,34 @@ export function CompositionWorkspace() {
     setPublicationFeedback(null);
     change(old=>({...old,announcement:{...announcementOf(old),[key]:value}}));
   }
+  async function saveLineupDefault() {
+    if(!draft||!canWrite||previewMode)return;
+    const lineup=validateLineupDefault(draft);
+    if(!lineup){setLineupFeedback({text:"Complète les 11 postes avant d’enregistrer le modèle.",error:true});return;}
+    if(lineupDefault&&!window.confirm("Remplacer la composition par défaut de cette équipe ?"))return;
+    setBusy(true);setLineupFeedback(null);
+    try {
+      const r=await requestJson("/api/composition/lineup-default",sendJson("POST",{rosterId,lineup}));
+      setLineupDefault(r.lineup);setLineupFeedback({text:"Composition enregistrée par défaut pour cette équipe.",error:false});
+    } catch(e){setLineupFeedback({text:errorText(e),error:true});}finally{setBusy(false);}
+  }
+  function applyLineupModel() {
+    if(!draft||!lineupDefault||!canWrite)return;
+    const result=applyStoredLineup(draft,lineupDefault);
+    if(result.error){setLineupFeedback({text:result.error,error:true});return;}
+    if(!window.confirm("Remplacer le onze et le banc du brouillon par la composition par défaut ? Les notes des postes modifiés seront retirées du brouillon."))return;
+    change(()=>result.data);
+    setLineupFeedback({text:"Composition par défaut appliquée. Enregistre la session pour la conserver.",error:false});
+  }
+  async function removeLineupDefault() {
+    if(!lineupDefault||!canWrite||previewMode)return;
+    if(!window.confirm("Retirer la composition par défaut de cette équipe ? Les sessions existantes resteront inchangées."))return;
+    setBusy(true);setLineupFeedback(null);
+    try {
+      await requestJson("/api/composition/lineup-default",sendJson("DELETE",{rosterId}));
+      setLineupDefault(null);setLineupFeedback({text:"Composition par défaut retirée.",error:false});
+    } catch(e){setLineupFeedback({text:errorText(e),error:true});}finally{setBusy(false);}
+  }
   async function savePublicationDefault() {
     if(!draft||!canWrite||previewMode)return;
     const announcement=validateAnnouncement(announcementOf(draft));
@@ -561,6 +598,24 @@ export function CompositionWorkspace() {
               {canWrite&&<button className={button} disabled={busy} onClick={()=>void importSource(true)}><RefreshCw size={16}/> Importer la composition existante</button>}
             </div>
           </div>
+          <section className={card}>
+            <h2 className="text-lg font-black">Composition par défaut</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {lineupDefault?"Modèle de l’équipe · "+lineupDefault.formation+" · "+lineupDefault.bench.length+" remplaçant(s).":
+                "Enregistre le dispositif, les 11 titulaires et le banc pour les prochaines sessions de cette équipe."}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">Le modèle est appliqué aux nouvelles sessions. Les disponibilités, confirmations et débriefs restent propres à chaque date.</p>
+            {canWrite&&<div className="mt-3 flex flex-wrap gap-2">
+              {!previewMode&&<button type="button" className={primary} disabled={busy||validCount!==11}
+                onClick={()=>void saveLineupDefault()}><Save size={16}/> Enregistrer comme composition par défaut</button>}
+              <button type="button" className={button} disabled={busy||!lineupDefault}
+                onClick={applyLineupModel}><RefreshCw size={16}/> Appliquer la composition par défaut</button>
+              {lineupDefault&&!previewMode&&<button type="button" className={button+" text-rose-300"} disabled={busy}
+                onClick={()=>void removeLineupDefault()}><Trash2 size={16}/> Retirer le modèle</button>}
+            </div>}
+            {canWrite&&!previewMode&&validCount!==11&&<p className="mt-2 text-xs text-slate-400">Complète les 11 postes pour enregistrer un modèle.</p>}
+            {lineupFeedback&&<p role="status" className={"mt-3 text-sm "+(lineupFeedback.error?"text-rose-300":"text-emerald-300")}>{lineupFeedback.text}</p>}
+          </section>
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,.8fr)]">
             <TacticalPitch rosterName={roster.id==="gx-nova-legacy"?"AY NOVA":roster.name} formation={draft.formation}
               nova={roster.id==="gx-nova-legacy"} logoUrl={roster.id==="gx-nova-legacy"?"/branding/ay-nova.webp":null}
