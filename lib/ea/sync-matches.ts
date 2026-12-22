@@ -108,7 +108,7 @@ export class EaSyncError extends Error {
   }
 }
 
-export async function syncEaMatches(): Promise<EaSyncResult> {
+export async function syncEaMatches(options: { skipRepair?:boolean } = {}): Promise<EaSyncResult> {
   const supabase = createAdminClient();
   const now = new Date().toISOString();
 
@@ -323,7 +323,9 @@ export async function syncEaMatches(): Promise<EaSyncResult> {
     }
   }
 
-  const repair = await repairStoredMatches(supabase, now);
+  const repair:RepairResult = options.skipRepair
+    ? { removedEaMatchIds:[], correctedEaMatchIds:[], programmeLinksCleared:0 }
+    : await repairStoredMatches(supabase, now);
 
   const shortMatchesExcluded = new Set([
     ...incomingShortEaIds,
