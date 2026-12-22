@@ -58,8 +58,8 @@ async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,by
     allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
     ...(!botChannel && method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
     ...(buttons?{components:buttons}:{}),
-    // Un PNG joint directement profite de l’affichage des médias de Discord.
-    embeds:kind==="debrief"?[]:[{...presence,image:{url:"attachment://"+filename}}],
+    // L’image reste une pièce jointe directe et les présences gardent leur liste.
+    embeds:kind==="composition" && presence?[presence]:[],
     attachments:[{id:0,filename}],
   };
   const form=new FormData();
@@ -148,7 +148,7 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     }
     const buttons=kind==="composition"?confirmationButtons(post!.confirmation_token,
       Date.parse(parisDeadline(date,announcementOf(latestSession.payload).deadlineTime))<=Date.now()):undefined;
-    const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload,confirmations);
+    const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload,confirmations,names);
     const presence=kind==="composition"?presenceEmbed(latestSession.payload,confirmations,names):undefined;
     const existingId=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
     const delivery=await deliverDiscordMessage(existingId,onlyExisting,(method,id)=>

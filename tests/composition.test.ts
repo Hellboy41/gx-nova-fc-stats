@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COMPOSITION_FORMATIONS, emptyDebrief, validateComposition, validSessionDate, type Composition } from "@/lib/composition/model";
-import { renderCompositionImage } from "@/lib/composition/render";
+import { lineupCardPosition, renderCompositionImage } from "@/lib/composition/render";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 import sharp from "sharp";
 import { writeFile } from "node:fs/promises";
@@ -27,6 +27,18 @@ test("tous les dispositifs ont onze postes uniques",()=>{
   for(const f of COMPOSITION_FORMATIONS) {
     assert.equal(f.slots.length,11);
     assert.equal(new Set(f.slots.map(s=>s.slot)).size,11);
+  }
+});
+test("les joueurs restent séparés sur le terrain paysage pour chaque dispositif",()=>{
+  for(const formation of COMPOSITION_FORMATIONS) {
+    const cards=formation.slots.map(lineupCardPosition);
+    for(const c of cards) {
+      assert.ok(c.x>=0 && c.y>=0 && c.x+c.width<=1640 && c.y+c.height<=1030,formation.name);
+    }
+    for(let i=0;i<cards.length;i++) for(let j=i+1;j<cards.length;j++) {
+      const a=cards[i],b=cards[j];
+      assert.ok(a.x+a.width<=b.x || b.x+b.width<=a.x || a.y+a.height<=b.y || b.y+b.height<=a.y,formation.name);
+    }
   }
 });
 test("validation des joueurs, postes, notes et dates",()=>{
@@ -62,7 +74,10 @@ test("génère des PNG pour la composition et le débrief",async()=>{
     const bytes=await renderCompositionImage(roster,"2026-12-21",kind,fixture());
     const metadata=await sharp(bytes).metadata();
     assert.equal(metadata.format,"png");
-    if(kind==="composition") assert.equal(metadata.width,1080);
+    if(kind==="composition") {
+      assert.equal(metadata.width,2160);
+      assert.ok((metadata.height??0)<(metadata.width??0));
+    }
     else {
       assert.ok([2160,2880,3600].includes(metadata.width??0));
       assert.ok((metadata.width??0)>(metadata.height??0));
@@ -227,6 +242,17 @@ test("le visuel de composition affiche les confirmations",async()=>{
   });
   assert.notDeepEqual(marked,plain);
   if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-confirmations.png",marked);
+});
+test("le banc et les noms Discord restent disponibles sur le visuel paysage",async()=>{
+  const data=fixture();
+  data.players.push({id:"bench:1",name:"Remplaçant",number:18});
+  data.bench=["bench:1"];
+  const image=await renderCompositionImage(roster,"2026-12-21","composition",data,
+    {"bench:1":"confirmed"},{"bench:1":"Pseudo Discord"});
+  const meta=await sharp(image).metadata();
+  assert.equal(meta.width,2160);
+  assert.ok((meta.height??0)>1280);
+  if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-composition-banc.png",image);
 });
 
 import { discordDisplayName, presenceEmbed, presenceGroups } from "@/lib/composition/presence-presentation";
