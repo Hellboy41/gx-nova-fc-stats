@@ -46,6 +46,12 @@ export async function updateSession(
     return NextResponse.next();
   }
 
+  // Le planificateur des compositions utilise son propre secret, vérifié par la route.
+  if (pathname === "/api/cron/composition-automations") {
+    if (request.method !== "POST") return new Response(null, {status:405});
+    return NextResponse.next();
+  }
+
   /*
    * Vercel Cron appelle cette route sans session Supabase.
    * On l'autorise uniquement si le secret Vercel est présent
