@@ -2,6 +2,7 @@ import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
+import { Fragment } from "react";
 import { compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
 import { announcementOf } from "@/lib/composition/model";
 import type { AtyomRoster } from "@/lib/platform/rosters";
@@ -93,6 +94,142 @@ function fittedLines(value:string,width:number,size:number):string[] {
     if(line) result.push(line);
   }
   return result.length?result:[""];
+}
+
+function displayLines(value:string,width:number,initial:number) {
+  let size=initial,lines=fittedLines(value,width,size);
+  while(lines.length>2 && size>16) {size-=2;lines=fittedLines(value,width,size);}
+  if(lines.length>2) lines=[lines[0],short(lines.slice(1).join(" "),Math.max(4,lines[1].length-1))];
+  return {size,lines};
+}
+
+const LINEUP_FIELD={width:1640,height:1030,cardWidth:224,cardHeight:140} as const;
+export function lineupCardPosition(slot:{slot:string;x:number;y:number}) {
+  const {width,height,cardWidth,cardHeight}=LINEUP_FIELD;
+  return {
+    x:Math.max(12,Math.min(width-cardWidth,width*(1-slot.y/100)-cardWidth/2-(slot.slot==="GK"?35:0))),
+    y:Math.max(12,Math.min(height-cardHeight,height*slot.x/100-cardHeight/2)),
+    width:cardWidth,height:cardHeight,
+  };
+}
+const lineupBenchRows=(count:number)=>Math.ceil(count/6);
+const lineupFooterY=(count:number)=>count?1266+lineupBenchRows(count)*68:1214;
+const lineupImageHeight=(count:number)=>Math.max(1280,lineupFooterY(count)+54);
+
+function LineupPoster({data,displayName,dateLabel,accent,logo,confirmations,names}:{
+  data:Composition;displayName:string;dateLabel:string;accent:string;logo:string|null;
+  confirmations:Confirmations;names:Record<string,string>;
+}) {
+  const width=2160,height=lineupImageHeight(data.bench.length),fieldW=LINEUP_FIELD.width,fieldH=LINEUP_FIELD.height,fieldX=32,fieldY=168,sideX=1692,sideW=436;
+  const slots=compositionFormation(data.formation)?.slots??[];
+  const byId=new Map(data.players.map(p=>[p.id,p]));
+  const starters=slots.flatMap(s=>data.assignments[s.slot]?[data.assignments[s.slot]]:[]);
+  const confirmed=starters.filter(id=>confirmations[id]==="confirmed").length;
+  const declined=starters.filter(id=>confirmations[id]==="declined").length;
+  const pending=starters.length-confirmed-declined;
+  const bench=data.bench.map(id=>{
+    const player=byId.get(id), name=names[id]||player?.name||"Joueur";
+    return {id,player,text:displayLines(name,246,23)};
+  });
+  const statusMark=(id:string,x:number,y:number,size:number)=>confirmations[id]?
+    <ConfirmationBadge x={x} y={y} size={size} status={confirmations[id]}/>:
+    <Box x={x} y={y} w={size} h={size}>
+      <svg width={size} height={size} viewBox="0 0 32 32">
+        <circle cx="16" cy="16" r="14" fill="#8b6519" stroke="#ffe49a" strokeWidth="2"/>
+        <circle cx="16" cy="16" r="4" fill="#ffe49a"/>
+      </svg>
+    </Box>;
+  const footerY=lineupFooterY(data.bench.length);
+  const image=<div style={{display:"flex",position:"relative",width,height,backgroundColor:"#090c1b",color:white}}>
+    <Box x={0} y={0} w={width} h={8} style={{background:"linear-gradient(90deg, #00aaff, #7951ff, #d400eb)"}}/>
+    <Box x={32} y={22} w={122} h={122} background="#17142c" border={"2px solid "+accent} radius={22}
+      style={{alignItems:"center",justifyContent:"center",fontSize:35,color:gold}}>
+      {logo?<img src={logo} alt="" width={108} height={108} style={{objectFit:"contain"}}/>:displayName.slice(0,2)}
+    </Box>
+    <Label x={176} y={18} w={1350} h={36} text={displayName.toUpperCase()+"  •  "+dateLabel.toUpperCase()} size={27} color="#b9a2ff"/>
+    <Label x={173} y={52} w={1350} h={64} text="COMPOSITION" size={60} italic/>
+    <Label x={176} y={113} w={1350} h={32} text={announcementOf(data).competition+"  ·  RDV "+announcementOf(data).meetingTime.replace(":","h")} size={25} color="#7edaff"/>
+    <Box x={1780} y={37} w={348} h={92} background="#221842" border={"2px solid "+accent} radius={18}
+      style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:42,fontWeight:700,color:"#d8caff"}}>{data.formation}</Box>
+    <Box x={fieldX} y={fieldY} w={fieldW} h={fieldH} radius={22} background="#174a36">
+      <svg width={fieldW} height={fieldH} viewBox="0 0 1640 1030">
+        <defs>
+          <linearGradient id="grass" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0%" stopColor="#206b4c"/><stop offset="100%" stopColor="#123c2d"/>
+          </linearGradient>
+          <pattern id="grass-lines" width="10" height="10" patternUnits="userSpaceOnUse">
+            <path d="M0 10 L10 0" stroke="#b0e8bb" strokeWidth="1" opacity=".1"/>
+          </pattern>
+        </defs>
+        <rect width="1640" height="1030" fill="url(#grass)"/>
+        {Array.from({length:10},(_,i)=><rect key={i} x={i*164} y="0" width="164" height="1030" fill={i%2?"#a2db93":"#073b2c"} opacity=".12"/>)}
+        <rect width="1640" height="1030" fill="url(#grass-lines)"/>
+        <g fill="none" stroke="#e1f8df" strokeWidth="4" opacity=".68">
+          <rect x="28" y="28" width="1584" height="974" rx="3"/>
+          <path d="M820 28 V1002 M28 220 H260 V810 H28 M1612 220 H1380 V810 H1612 M28 375 H110 V655 H28 M1612 375 H1530 V655 H1612"/>
+          <circle cx="820" cy="515" r="143"/>
+          <path d="M260 397 Q375 515 260 633 M1380 397 Q1265 515 1380 633"/>
+          <path d="M28 52 Q52 52 52 28 M1588 28 Q1588 52 1612 52 M28 978 Q52 978 52 1002 M1588 1002 Q1588 978 1612 978"/>
+          <circle cx="196" cy="515" r="5" fill="#e1f8df"/><circle cx="1444" cy="515" r="5" fill="#e1f8df"/>
+          <circle cx="820" cy="515" r="5" fill="#e1f8df"/>
+        </g>
+      </svg>
+      {slots.map(s=>{
+        const player=byId.get(data.assignments[s.slot]),id=player?.id;
+        const name=id?(names[id]||player?.name||"Joueur"):"Libre";
+        const text=displayLines(name,208,27);
+        const {x,y,width:w,height:h}=lineupCardPosition(s);
+        return <Box key={s.slot} x={x} y={y} w={w} h={h}>
+          <Box x={55} y={0} w={114} h={74}>
+            <svg width="114" height="74" viewBox="0 0 100 66">
+              <defs><linearGradient id={"lineup-shirt-"+s.slot} x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0%" stopColor="#0d96e4"/><stop offset="52%" stopColor="#4c35b9"/><stop offset="100%" stopColor="#9b38da"/>
+              </linearGradient></defs>
+              <path d="M28 5 L39 2 Q50 16 61 2 L72 5 L97 22 L84 40 L74 33 L74 64 L26 64 L26 33 L16 40 L3 22 Z"
+                fill={"url(#lineup-shirt-"+s.slot+")"} stroke="#d5c9ff" strokeWidth="2"/>
+              <path d="M28 8 L36 62 M72 8 L64 62" stroke="#62d7ff" strokeWidth="2" opacity=".65"/>
+            </svg>
+          </Box>
+          <Box x={69} y={18} w={86} h={40} style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:32,fontWeight:700,color:white}}>{player?.number??"—"}</Box>
+          <Box x={0} y={5} w={54} h={30} background="#70e1ff" radius={6}
+            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:20,fontWeight:700,color:ink}}>{s.slot}</Box>
+          {id&&statusMark(id,184,3,36)}
+          <Box x={0} y={79} w={224} h={61} background="#091426" border="2px solid #8e80c7" radius={9}/>
+          {text.lines.map((line,i)=><Box key={i} x={6} y={80+(61-text.lines.length*27)/2+i*27} w={212} h={27}
+            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:text.size,fontWeight:700,color:white}}>{line}</Box>)}
+        </Box>;
+      })}
+    </Box>
+    <Box x={sideX} y={fieldY} w={sideW} h={fieldH} background="#17152d" border={"2px solid "+accent} radius={20}>
+      <Label x={16} y={12} w={sideW-32} h={45} text="PRÉSENCES · TITULAIRES" size={29} color="#b9a2ff"/>
+      {slots.map((s,i)=>{
+        const id=data.assignments[s.slot],player=byId.get(id),text=displayLines(names[id]||player?.name||"Libre",296,25);
+        return <Box key={s.slot} x={12} y={70+i*85} w={sideW-24} h={79} background="#25213f" radius={9}>
+          {id&&statusMark(id,8,23,32)}
+          <Label x={48} y={22} w={54} h={34} text={s.slot} size={19} color="#7edaff"/>
+          {text.lines.map((line,j)=><Label key={j} x={103} y={(79-text.lines.length*28)/2+j*28} w={304} h={28} text={line} size={text.size}/>)}
+        </Box>;
+      })}
+    </Box>
+    {bench.length>0&&<>
+      <Label x={32} y={1214} w={2096} h={34} text={"BANC DES REMPLAÇANTS · "+bench.length} size={25} color="#b9a2ff"/>
+      {bench.map(({id,player,text},i)=>{
+        const w=(2096-5*12)/6;
+        return <Box key={id} x={32+(i%6)*(w+12)} y={1254+Math.floor(i/6)*68} w={w} h={60} background="#25213f" radius={9}>
+          {statusMark(id,8,15,30)}
+          {text.lines.map((line,j)=><Label key={j} x={45} y={(60-text.lines.length*25)/2+j*25} w={w-83} h={25} text={line} size={text.size}/>)}
+          {player?.number!=null&&<Label x={w-37} y={17} w={33} h={26} text={"#"+player.number} size={16} color="#b9a2ff"/>}
+        </Box>;
+      })}
+    </>}
+    <Box x={32} y={footerY} w={2096} h={44} background="#17152d" radius={9}/>
+    {[["PRÉSENTS",confirmed,"#40d891"],["ABSENTS",declined,"#ff7180"],["EN ATTENTE",pending,"#facc46"]].map(([title,count,color],i)=><Fragment key={title}>
+      <Box key={"dot"+i} x={48+i*255} y={footerY+13} w={17} h={17} background={String(color)} radius={9}/>
+      <Label key={"label"+i} x={76+i*255} y={footerY+4} w={220} h={36} text={count+" "+title} size={22} color="#d8caff"/>
+    </Fragment>)}
+    <Label x={1750} y={footerY+4} w={355} h={36} text="SENS DU JEU  →" size={23} color="#7edaff"/>
+  </div>;
+  return image;
 }
 
 function debriefPoster({data,displayName,dateLabel,accent,logo,label,width=2160}:{
@@ -192,92 +329,23 @@ async function logoFor(roster:AtyomRoster) {
     return "data:image/png;base64,"+small.toString("base64");
   } catch { return null; }
 }
-export async function renderCompositionImage(roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,confirmations:Confirmations={}) {
+export async function renderCompositionImage(roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,
+  confirmations:Confirmations={},names:Record<string,string>={}) {
   const accent=roster.id==="gx-nova-legacy"?"#9b69ff":safeColor(roster.primary_color,"#22d3ee"), logo=await logoFor(roster);
-  const slots=compositionFormation(data.formation)!.slots;
-  const byId=new Map(data.players.map(p=>[p.id,p]));
   const dateLabel=new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"})
     .format(new Date(date+"T12:00:00Z"));
   const label=roster.id==="gx-nova-legacy" ? "L’ŒIL DE NØVA" : "DÉBRIEF DE SESSION";
   const displayName=roster.id==="gx-nova-legacy"?"AY NOVA":roster.name;
-  const poster=<div style={{display:"flex",position:"relative",width:1080,height:1460,backgroundColor:"#090c1b",color:white}}>
-    <Box x={0} y={0} w={1080} h={8} style={{background:"linear-gradient(90deg, #00aaff, #7951ff, #d400eb)"}}/>
-    <Box x={28} y={24} w={132} h={128} background="#17142c" border="2px solid #7356ef" radius={24}
-      style={{alignItems:"center",justifyContent:"center"}}>
-      {logo?<img src={logo} alt="" width={124} height={112} style={{objectFit:"contain"}}/>:displayName.slice(0,2)}
-    </Box>
-    <Label x={180} y={20} w={660} h={30} text={displayName.toUpperCase()+"  •  "+dateLabel.toUpperCase()} size={22} color="#b9a2ff"/>
-    <Label x={177} y={49} w={700} h={65} text="COMPOSITION" size={58} italic color={white}/>
-    <Label x={180} y={114} w={690} h={30} text={announcementOf(data).competition+"  ·  RDV "+announcementOf(data).meetingTime.replace(":","h")} size={23} color="#7edaff"/>
-    <Box x={862} y={51} w={188} h={62} background="#221842" border="2px solid #9b69ff" radius={16}
-      style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:34,fontWeight:700,color:"#d8caff"}}>
-      {data.formation}</Box>
-    <Box x={28} y={174} w={1024} h={1050} radius={24} background="#111b39">
-      <svg width="1024" height="1050" viewBox="0 0 1024 1050">
-        <defs>
-          <linearGradient id="field" x1="0" x2="1" y1="0" y2="1">
-            <stop offset="0%" stopColor="#112c49"/><stop offset="55%" stopColor="#192344"/><stop offset="100%" stopColor="#281b4b"/>
-          </linearGradient>
-          <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-            <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#90b6ff" strokeOpacity=".12" strokeWidth="1"/>
-          </pattern>
-        </defs>
-        <rect x="1" y="1" width="1022" height="1048" rx="24" fill="url(#field)" stroke="#7457e8" strokeWidth="3"/>
-        {Array.from({length:10},(_,i)=><rect key={i} x="26" y={26+i*99.8} width="972" height="100" fill={i%2?"#719cff":"#ad8bff"} opacity=".055"/>)}
-        <rect x="26" y="26" width="972" height="998" fill="url(#grid)"/>
-        <g fill="none" stroke="#9dbaff" strokeWidth="3" opacity=".65">
-          <rect x="26" y="26" width="972" height="998" rx="3"/>
-          <path d="M26 525 H998 M302 26 V145 H722 V26 M406 26 V74 H618 V26 M302 1024 V905 H722 V1024 M406 1024 V976 H618 V1024"/>
-          <circle cx="512" cy="525" r="95"/><circle cx="512" cy="525" r="4" fill="#9dbaff"/>
-          <path d="M427 145 Q512 204 597 145 M427 905 Q512 846 597 905"/>
-        </g>
-      </svg>
-      {slots.map(s=>{
-        const player=byId.get(data.assignments[s.slot]), cx=1024*s.x/100, cy=1050*s.y/100;
-        const x=Math.max(8,Math.min(840,cx-92)), y=Math.max(12,cy-53);
-        return <Box key={s.slot} x={x} y={y} w={184} h={112}>
-          <Box x={45} y={0} w={94} h={62}>
-            <svg width="94" height="62" viewBox="0 0 100 66">
-              <defs><linearGradient id={"shirt-"+s.slot} x1="0" x2="1" y1="0" y2="1">
-                <stop offset="0%" stopColor="#0d96e4"/><stop offset="52%" stopColor="#4c35b9"/><stop offset="100%" stopColor="#9b38da"/>
-              </linearGradient></defs>
-              <path d="M28 5 L39 2 Q50 16 61 2 L72 5 L97 22 L84 40 L74 33 L74 64 L26 64 L26 33 L16 40 L3 22 Z"
-                fill={"url(#shirt-"+s.slot+")"} stroke="#bca6ff" strokeWidth="2"/>
-              <path d="M28 8 L36 62 M72 8 L64 62" stroke="#62d7ff" strokeWidth="2" opacity=".65"/>
-            </svg>
-          </Box>
-          <Box x={49} y={16} w={86} h={39}
-            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:28,fontWeight:700,color:"#ffffff"}}>
-            {player?.number??"—"}</Box>
-          <Box x={0} y={67} w={184} h={40} background="#0a1024" border="1px solid #7665be" radius={9}
-            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:25,fontWeight:700,color:white}}>
-            {short(player?.name??"Libre",16)}</Box>
-          <Box x={0} y={4} w={48} h={26} background="#56d6ff" radius={6}
-            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:16,fontWeight:700,color:"#071422"}}>{s.slot}</Box>
-          {player&&confirmations[player.id]&&<ConfirmationBadge x={148} y={0} status={confirmations[player.id]}/>}
-        </Box>;
-      })}
-    </Box>
-    <Box x={28} y={1246} w={1024} h={182} background="#17152d" border="2px solid #644caa" radius={22}>
-      <Label x={22} y={10} w={960} h={35} text="BANC DES REMPLAÇANTS" size={26} color="#b9a2ff"/>
-      {data.bench.length===0&&<Label x={22} y={56} w={980} text="Aucun remplaçant" size={24}/>}
-      {data.bench.map((id,i)=><Box key={id} x={22+(i%3)*330} y={55+Math.floor(i/3)*30} w={320} h={28}>
-        {confirmations[id]&&<ConfirmationBadge x={0} y={1} size={24} status={confirmations[id]}/>}
-        <Label x={confirmations[id]?31:0} y={0} w={285} h={28} text={short(byId.get(id)?.name??"Joueur",23)} size={22}/>
-      </Box>)}
-    </Box>
-    <Label x={28} y={1433} w={1000} h={24} text="VERT · PRÉSENCE CONFIRMÉE     ROUGE · ABSENCE CONFIRMÉE" size={17} color="#b9a2ff"/>
-  </div>;
-  let debrief=debriefPoster({data,displayName,dateLabel,accent,logo,label});
+  let debrief=kind==="debrief"?debriefPoster({data,displayName,dateLabel,accent,logo,label}):null;
   // Les sessions très détaillées gardent une orientation paysage sans supprimer de texte.
-  if(kind==="debrief" && debrief.height>debrief.width*0.78) {
+  if(debrief && debrief.height>debrief.width*0.78) {
     debrief=debriefPoster({data,displayName,dateLabel,accent,logo,label,width:2880});
     if(debrief.height>debrief.width*0.78)
       debrief=debriefPoster({data,displayName,dateLabel,accent,logo,label,width:3600});
   }
-  const width=kind==="composition"?1080:debrief.width;
-  const height=kind==="composition"?1460:debrief.height;
-  const img=kind==="composition"?poster:debrief.image;
+  const width=debrief?.width??2160;
+  const height=debrief?.height??lineupImageHeight(data.bench.length);
+  const img=debrief?.image??<LineupPoster {...{data,displayName,dateLabel,accent,logo,confirmations,names}}/>;
   const fontDir=path.join(process.cwd(),"public","fonts","barlow");
   const [bold,italic,regular]=await Promise.all([
     readFile(path.join(fontDir,"bold.woff")),readFile(path.join(fontDir,"bold-italic.woff")),
