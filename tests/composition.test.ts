@@ -5,6 +5,7 @@ import { renderCompositionImage } from "@/lib/composition/render";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 import sharp from "sharp";
 import { writeFile } from "node:fs/promises";
+import { DEFAULT_DEBRIEF_MESSAGE, debriefMessageTemplateOf, formatDebriefMessage, validateDebriefMessageTemplate } from "@/lib/composition/debrief-announcement";
 
 const names=["COQUELICOT","MAGIC","BALERDI","HELLBOY","COCO","LUCA","TAHITI","WALLACE","LUMUMBA","ONE","SNYZHEN"];
 const formation=COMPOSITION_FORMATIONS.find(f=>f.name==="3-1-4-2")!;
@@ -37,6 +38,24 @@ test("validation des joueurs, postes, notes et dates",()=>{
   assert.equal(validateComposition({...data,debrief:{...data.debrief,ratings:{GK:{rating:11,comment:""}}}}),null);
   assert.equal(validSessionDate("2026-02-30"),false);
   assert.equal(validSessionDate("2026-12-21"),true);
+});
+test("message Discord du débrief personnalisable et compatible avec les anciennes sessions",()=>{
+  const data=fixture();
+  const legacy={...data.debrief};
+  delete legacy.discordMessageTemplate;
+  assert.equal(validateComposition({...data,debrief:legacy})?.debrief.discordMessageTemplate,DEFAULT_DEBRIEF_MESSAGE);
+  assert.equal(debriefMessageTemplateOf(legacy),DEFAULT_DEBRIEF_MESSAGE);
+  const message=formatDebriefMessage("2026-12-21","AY NOVA");
+  assert.match(message,/21\/12\/2026/);
+  assert.match(message,/AY NOVA/);
+  assert.match(message,/Réagissez avec ✅/);
+  assert.doesNotMatch(message,/@everyone|\{date\}|\{equipe\}/);
+  const custom="Débrief {equipe} du {date} — merci de valider avec ✅";
+  assert.equal(validateComposition({...data,debrief:{...legacy,discordMessageTemplate:custom}})?.debrief.discordMessageTemplate,custom);
+  assert.equal(formatDebriefMessage("2026-12-21","AY NOVA",custom),"Débrief AY NOVA du 21/12/2026 — merci de valider avec ✅");
+  assert.equal(validateDebriefMessageTemplate("   "),null);
+  assert.equal(validateDebriefMessageTemplate("{equipe}".repeat(30)),null);
+  assert.equal(validateComposition({...data,debrief:{...legacy,discordMessageTemplate:"x".repeat(2001)}}),null);
 });
 test("génère des PNG pour la composition et le débrief",async()=>{
   for(const kind of ["composition","debrief"] as const) {
