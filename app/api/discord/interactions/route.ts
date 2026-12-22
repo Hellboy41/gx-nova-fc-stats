@@ -37,7 +37,8 @@ export async function POST(request:Request) {
       if(data==="unselected") return reply("Tu ne figures pas dans cette composition.");
       if(data!=="recorded") return reply("La confirmation de cette session est close ou indisponible.");
       const token=match[1];
-      after(async()=>{try {await syncConfirmedComposition(token);} catch {console.error("Actualisation Discord de la composition impossible.");}});
+      const member={id:user.id,name:event.member?.nick||user.global_name||user.username};
+      after(async()=>{try {await syncConfirmedComposition(token,member);} catch {console.error("Actualisation Discord de la composition impossible.");}});
       return reply(match[2]==="confirmed"?"Ta présence est confirmée.":"Ton absence est enregistrée.");
     } catch {return reply("Impossible d’enregistrer ta réponse. Réessaie.");}
   }

@@ -205,3 +205,50 @@ test("le visuel de composition affiche les confirmations",async()=>{
   assert.notDeepEqual(marked,plain);
   if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-confirmations.png",marked);
 });
+
+import { discordDisplayName, presenceEmbed, presenceGroups } from "@/lib/composition/presence-presentation";
+
+test("la liste de présence suit les postes, les réponses et le banc",()=>{
+  const data=fixture();
+  const benchPlayer={id:"bench:1",name:"Banc",number:18};
+  data.players.push(benchPlayer);
+  data.bench=[benchPlayer.id];
+  const goalkeeper=data.assignments.GK;
+  const forward=data.assignments.ATG;
+  const statuses={ [goalkeeper]:"confirmed" as const,[forward]:"declined" as const,[benchPlayer.id]:"confirmed" as const };
+  const result=presenceGroups(data,statuses,{[goalkeeper]:"Pseudo Discord"});
+  assert.deepEqual(result.counts,{confirmed:1,declined:1,pending:9});
+  assert.equal(result.groups[0].players[0].name,"Pseudo Discord");
+  assert.equal(result.groups[0].players[0].slot,"GK");
+  assert.equal(result.bench[0].status,"confirmed");
+  assert.equal(result.groups.flatMap(g=>g.players).length,11);
+  const embed=presenceEmbed(data,statuses,{[goalkeeper]:"Pseudo Discord"});
+  assert.match(embed.description,/1 confirmés/);
+  assert.match(embed.fields[0].value,/🟢 \*\*Pseudo Discord\*\* · GK/);
+  assert.equal(embed.fields.at(-1)?.name,"Remplaçants");
+});
+
+test("une modification du onze retire les anciennes réponses et neutralise les pseudos Discord",()=>{
+  const data=fixture(), old=data.assignments.GK;
+  const replacement={id:"new:1",name:"Nouveau",number:null};
+  data.players.push(replacement);
+  data.assignments.GK=replacement.id;
+  const statuses={[old]:"confirmed" as const};
+  const result=presenceGroups(data,statuses,{[replacement.id]:"@everyone\n**Nom**"});
+  assert.equal(result.counts.confirmed,0);
+  assert.equal(result.counts.pending,11);
+  const embed=presenceEmbed(data,statuses,{[replacement.id]:"@everyone\n**Nom**"});
+  assert.ok(!JSON.stringify(embed).includes("@everyone"));
+  assert.equal(discordDisplayName(" Salut\nDiscord "), "Salut Discord");
+});
+
+test("les champs de l’embed restent dans les limites Discord",()=>{
+  const data=fixture(), names:Record<string,string>={};
+  for(let i=0;i<12;i++){
+    const p={id:"bench:"+i,name:"Remplaçant "+i,number:null};
+    data.players.push(p);data.bench.push(p.id);names[p.id]="*".repeat(40);
+  }
+  const embed=presenceEmbed(data,{},names);
+  assert.ok(embed.fields.every(f=>f.value.length<=1024));
+  assert.ok(embed.fields.length<=25);
+});

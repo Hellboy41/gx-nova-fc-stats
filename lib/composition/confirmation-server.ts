@@ -12,5 +12,6 @@ export async function readConfirmations(rosterId:string,date:string,data:Composi
   if(rows.error||links.error) throw new Error("Lecture des confirmations impossible.");
   return selectedConfirmations(data,rows.data??[],Object.fromEntries((links.data??[]).map(l=>[l.discord_id,l.player_key])));
 }
-export const confirmationHash=(version:number,values:Confirmations)=>createHash("sha256")
-  .update(JSON.stringify([version,Object.entries(values).sort(([a],[b])=>a.localeCompare(b))])).digest("hex");
+export const confirmationHash=(version:number,values:Confirmations,names:Record<string,string>={})=>createHash("sha256")
+  .update(JSON.stringify([2,version,Object.entries(values).sort(([a],[b])=>a.localeCompare(b)),
+    Object.entries(names).sort(([a],[b])=>a.localeCompare(b))])).digest("hex");

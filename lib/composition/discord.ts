@@ -6,6 +6,8 @@ import { announcementOf, compositionFormation, type Composition, type Publicatio
 import { formatAnnouncement } from "@/lib/composition/announcement";
 import { confirmationButtons } from "@/lib/composition/confirmation";
 import { confirmationHash, readConfirmations } from "@/lib/composition/confirmation-server";
+import { presenceEmbed } from "@/lib/composition/presence-presentation";
+import { readPresenceNames } from "@/lib/composition/presence-names";
 import { parisDeadline } from "@/lib/composition/availability-discord";
 import type { AtyomRoster } from "@/lib/platform/rosters";
 
@@ -42,7 +44,8 @@ function ready(kind:PublicationKind,data:Composition) {
     throw new Error("Renseigne le bilan collectif avant de publier le débrief.");
 }
 async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,bytes:Uint8Array,
-                    roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,botChannel?:string,buttons?:ReturnType<typeof confirmationButtons>) {
+                    roster:AtyomRoster,date:string,kind:PublicationKind,data:Composition,botChannel?:string,
+                    buttons?:ReturnType<typeof confirmationButtons>,presence?:ReturnType<typeof presenceEmbed>) {
   const filename=kind+"-"+date+".png";
   const announcement=announcementOf(data);
   const content=kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date;
@@ -52,7 +55,7 @@ async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,by
     allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
     ...(!botChannel && method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
     ...(buttons?{components:buttons}:{}),
-    embeds:[{image:{url:"attachment://"+filename}}],
+    embeds:[{...presence,image:{url:"attachment://"+filename}}],
     attachments:[{id:0,filename}],
   };
   const form=new FormData();
@@ -129,7 +132,8 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     if(!latestSession) throw new Error("Session introuvable.");
     ready(kind,latestSession.payload);
     const confirmations=kind==="composition"?await readConfirmations(roster.id,date,latestSession.payload):{};
-    const hash=confirmationHash(latestSession.version,confirmations);
+    const names=kind==="composition"?await readPresenceNames(roster.id,config.guild_id,latestSession.payload):{};
+    const hash=confirmationHash(latestSession.version,confirmations,names);
     if(confirmationsOnly && post?.confirmation_hash===hash && post.synced_version===latestSession.version) {
       const {error}=await admin.from("team_composition_posts").update({sync_lock_until:null})
         .eq("roster_id",roster.id).eq("session_date",date).eq("kind",kind).eq("sync_lock_until",until);
@@ -139,9 +143,10 @@ export async function syncCompositionPost(roster:AtyomRoster,date:string,kind:Pu
     const buttons=kind==="composition"?confirmationButtons(post!.confirmation_token,
       Date.parse(parisDeadline(date,announcementOf(latestSession.payload).deadlineTime))<=Date.now()):undefined;
     const bytes=await renderCompositionImage(roster,date,kind,latestSession.payload,confirmations);
+    const presence=kind==="composition"?presenceEmbed(latestSession.payload,confirmations,names):undefined;
     let id=post?.webhook_id===parsed.id && post?.channel_id===config.channel_id ? post.message_id as string|null : null;
-    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload,botChannel,buttons);
-    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload,botChannel,buttons);
+    if(id) id=await send(parsed.apiUrl,"PATCH",id,bytes,roster,date,kind,latestSession.payload,botChannel,buttons,presence);
+    if(!id) id=await send(parsed.apiUrl,"POST",null,bytes,roster,date,kind,latestSession.payload,botChannel,buttons,presence);
     const {error}=await admin.from("team_composition_posts").update({
       channel_id:config.channel_id,webhook_id:parsed.id,message_id:id,synced_version:latestSession.version,
       last_error:null,sync_lock_until:null,confirmation_hash:kind==="composition"?hash:null,updated_at:new Date().toISOString(),
