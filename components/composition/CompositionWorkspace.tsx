@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClipboardList, Download, Eye, Home, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Trash2, Trophy, Users } from "lucide-react";
+import { ClipboardList, Download, Eye, Home, ListOrdered, LogOut, RefreshCw, Save, Send, Settings2, Shirt, Star, Trash2, Trophy, Users } from "lucide-react";
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import Link from "next/link";
 import { PresenceLinks } from "@/components/composition/PresenceLinks";
@@ -13,6 +13,7 @@ import { MvpPanel } from "@/components/composition/MvpPanel";
 import { SessionCalendar } from "@/components/composition/SessionCalendar";
 import type { SessionListItem } from "@/lib/composition/session-list";
 import { DiscordBotChannels } from "@/components/composition/DiscordBotChannels";
+import { EveningResultsPanel } from "@/components/composition/EveningResultsPanel";
 import {
   AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
   type Availability, type Composition, type CompositionPlayer, type PublicationKind, type Rating,
@@ -30,7 +31,7 @@ type SessionResponse={data:Composition;version:number;posts:Post[];channels:Chan
   canWrite:boolean;canConfigure:boolean;previewMode?:boolean;previewOwner?:string;needsSave?:boolean;discordAvailability?:DiscordAvailability;confirmations?:Confirmations;publicationDefault?:Announcement;
   lineupDefault?:LineupDefault|null;lineupDefaultApplied?:boolean;lineupDefaultWarning?:string|null};
 type Member={id:string;name:string};
-type Tab="lineup"|"availability"|"debrief"|"mvp"|"settings";
+type Tab="lineup"|"availability"|"debrief"|"results"|"mvp"|"settings";
 const availabilityLabels:Record<Availability,string>={
   unknown:"À confirmer",available:"Disponible",maybe:"Incertain",absent:"Absent",
 };
@@ -609,7 +610,7 @@ export function CompositionWorkspace() {
       {loading&&<p className={card}>Chargement de la session…</p>}
       {!loading&&draft&&roster&&<>
         <nav className="flex flex-wrap gap-2" aria-label="Sections de la session">
-          {([["lineup","Composition",Shirt],["availability","Disponibilités",Users],["debrief","Débrief",ClipboardList],["mvp","MVP",Trophy],
+          {([["lineup","Composition",Shirt],["availability","Disponibilités",Users],["debrief","Débrief",ClipboardList],["results","Résultats",ListOrdered],["mvp","MVP",Trophy],
             ...(canConfigure?[["settings","Salons Discord",Settings2] as const]:[])] as const).map(([id,title,Icon])=>
             <button key={id} type="button" aria-current={tab===id?"page":undefined} onClick={()=>setTab(id)}
               className={tab===id?primary:button}><Icon size={16}/>{title}</button>)}
@@ -866,6 +867,8 @@ export function CompositionWorkspace() {
           </section>
           <section className={card}><h2 className="mb-3 text-lg font-black">Publication Débrief</h2>{publicationActions("debrief")}</section>
         </div>}
+        {tab==="results"&&<EveningResultsPanel key={rosterId+":"+date} rosterId={rosterId} date={date}
+          teamName={rosterId==="gx-nova-legacy"?"AY NOVA":roster.name} canWrite={canWrite} previewMode={previewMode}/>}
         {tab==="mvp"&&<MvpPanel key={rosterId+":"+date+":"+version} rosterId={rosterId} date={date}
           version={version} draft={draft} dirty={dirty} canWrite={canWrite} previewMode={previewMode}
           configured={channels.some(c=>c.kind==="composition")&&botConfigured}/>}

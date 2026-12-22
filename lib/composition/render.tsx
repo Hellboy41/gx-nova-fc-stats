@@ -358,3 +358,86 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
   ]});
   return new Uint8Array(await response.arrayBuffer());
 }
+
+import { contributionText, eveningPage, eveningPageCount, eveningTotals, type EveningResults } from "@/lib/composition/evening-results";
+
+export async function renderEveningResultsImage(roster:AtyomRoster,data:EveningResults,page:number) {
+  if(!Number.isInteger(page) || page<0 || page>=eveningPageCount(data.matches.length))
+    throw new Error("Page de résultats invalide.");
+  const width=2160,margin=32,gap=20,cardW=(width-2*margin-gap)/2;
+  const displayName=roster.id==="gx-nova-legacy"?"AY NOVA":roster.name;
+  const accent=roster.id==="gx-nova-legacy"?"#9b69ff":safeColor(roster.primary_color,"#22d3ee");
+  const logo=await logoFor(roster),totals=eveningTotals(data.matches);
+  const dateLabel=new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"})
+    .format(new Date(data.date+"T12:00:00Z"));
+  const timeFormat=new Intl.DateTimeFormat("fr-FR",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Paris"});
+  const cards=eveningPage(data.matches,page).map(m=>{
+    const opponent=fittedLines(m.opponent||"Adversaire inconnu",cardW-210,34);
+    const goals=fittedLines(contributionText(m,"goals"),cardW-44,32);
+    const assists=fittedLines(contributionText(m,"assists"),cardW-44,32);
+    const headerH=Math.max(68,opponent.length*38+14);
+    return {m,opponent,goals,assists,headerH,h:headerH+44+goals.length*40+44+assists.length*40+20};
+  });
+  const rows=Math.max(1,Math.ceil(cards.length/2));
+  const targetHeight=rows===3?1215:rows===2?1020:820;
+  const minRowHeight=Math.floor((targetHeight-200-32-(rows-1)*gap)/rows);
+  let y=200;
+  const cardUI:React.ReactNode[]=[];
+  for(let i=0;i<cards.length;i+=2) {
+    const row=cards.slice(i,i+2),h=Math.max(minRowHeight,...row.map(c=>c.h));
+    row.forEach((c,j)=>{
+      const {m,opponent,goals,assists,headerH}=c;
+      const resultColor=m.result==="V"?"#40d891":m.result==="N"?gold:"#ff7180";
+      const extra=(h-c.h)/4;
+      const goalLabelY=headerH+8+extra,goalY=goalLabelY+30;
+      const assistLabelY=goalY+goals.length*40+12+extra,assistY=assistLabelY+30;
+      cardUI.push(<Box key={m.id} x={margin+j*(cardW+gap)} y={y} w={cardW} h={h}
+        background={panel} border={"2px solid "+accent+"88"} radius={18}>
+        <Box x={0} y={0} w={7} h={h} background={resultColor}/>
+        {opponent.map((line,k)=><Label key={k} x={22} y={8+k*38} w={cardW-210} h={38}
+          text={line} size={34} italic/>)}
+        <Label x={22} y={headerH-24} w={cardW-220} h={24}
+          text={(m.timeKnown===false?"Horaire non renseigné":timeFormat.format(new Date(m.playedAt)))+(m.manual?"  ·  Score administratif":"  ·  Match EA")}
+          size={20} color={muted}/>
+        <Box x={cardW-170} y={12} w={150} h={52} background={resultColor} radius={10}
+          style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:35,fontWeight:700,color:ink}}>
+          {m.goalsFor+" – "+m.goalsAgainst}
+        </Box>
+        <Label x={22} y={goalLabelY} w={cardW-44} h={26} text="BUTEURS" size={24} color={gold}/>
+        <Lines x={22} y={goalY} w={cardW-44} lines={goals} size={32} lineHeight={40}/>
+        <Label x={22} y={assistLabelY} w={cardW-44} h={26} text="PASSES DÉCISIVES" size={24} color="#7edaff"/>
+        <Lines x={22} y={assistY} w={cardW-44} lines={assists} size={32} lineHeight={40}/>
+      </Box>);
+    });
+    y+=h+gap;
+  }
+  const height=Math.ceil(Math.max(targetHeight,y+12));
+  const img=<div style={{display:"flex",position:"relative",width,height,backgroundColor:"#090c1b",color:white}}>
+    <Box x={0} y={0} w={width} h={8} style={{background:"linear-gradient(90deg, #00aaff, #7951ff, #d400eb)"}}/>
+    <Box x={32} y={22} w={122} h={122} background="#17142c" border={"2px solid "+accent} radius={22}
+      style={{alignItems:"center",justifyContent:"center",fontSize:35,color:gold}}>
+      {logo?<img src={logo} alt="" width={108} height={108} style={{objectFit:"contain"}}/>:displayName.slice(0,2)}
+    </Box>
+    <Label x={176} y={18} w={1500} h={36} text={displayName.toUpperCase()+"  •  "+dateLabel.toUpperCase()} size={27} color="#b9a2ff"/>
+    <Label x={173} y={52} w={1500} h={64} text="RÉSULTATS DE LA SOIRÉE" size={60} italic/>
+    <Label x={176} y={119} w={1500} h={35}
+      text={totals.played+" MATCHS  ·  "+totals.wins+" V  ·  "+totals.draws+" N  ·  "+totals.losses+" D  ·  "+totals.goalsFor+"–"+totals.goalsAgainst+" BUTS"}
+      size={28} color="#7edaff"/>
+    <Box x={1840} y={40} w={288} h={75} background="#221842" border={"2px solid "+accent} radius={16}
+      style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontSize:32,fontWeight:700,color:"#d8caff"}}>
+      {"PAGE "+(page+1)+" / "+eveningPageCount(data.matches.length)}
+    </Box>
+    {cardUI}
+  </div>;
+  const fontDir=path.join(process.cwd(),"public","fonts","barlow");
+  const [bold,italic,regular]=await Promise.all([
+    readFile(path.join(fontDir,"bold.woff")),readFile(path.join(fontDir,"bold-italic.woff")),
+    readFile(path.join(process.cwd(),"node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf")),
+  ]);
+  const response=new ImageResponse(img,{width,height,fonts:[
+    {name:"Barlow Condensed",data:new Uint8Array(bold).buffer,weight:700,style:"normal"},
+    {name:"Barlow Condensed",data:new Uint8Array(italic).buffer,weight:800,style:"italic"},
+    {name:"Geist Text",data:new Uint8Array(regular).buffer,weight:400,style:"normal"},
+  ]});
+  return new Uint8Array(await response.arrayBuffer());
+}
