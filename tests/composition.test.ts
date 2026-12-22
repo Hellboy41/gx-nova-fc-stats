@@ -303,3 +303,49 @@ test("les joueurs manuels du modèle peuvent être ajoutés sans dupliquer l’e
   conflict.players.push({id:"other:1",name:"Invité",number:null,discordId:"223456789012345678"});
   assert.ok(applyLineupDefault(conflict,template).error);
 });
+
+import { confirmedStarters, mvpDue, pendingRecipients, reminderDue, replaceStarter, replacementSuggestions,
+  shiftDay, parisParts, validAutomationSettings } from "@/lib/composition/automations";
+
+test("les horaires suivent Paris en hiver et en été",()=>{
+  assert.deepEqual(parisParts(new Date("2026-12-21T22:00:00Z")),{date:"2026-12-21",minutes:1380});
+  assert.deepEqual(parisParts(new Date("2026-07-21T21:00:00Z")),{date:"2026-07-21",minutes:1380});
+  assert.equal(shiftDay("2026-12-31",1),"2027-01-01");
+  const deadline=Date.parse(parisDeadline("2026-12-21","19:00"));
+  assert.equal(reminderDue(deadline-3600001,deadline),false);
+  assert.equal(reminderDue(deadline-3600000,deadline),true);
+  assert.equal(reminderDue(deadline,deadline),false);
+  assert.equal(mvpDue(new Date("2026-12-21T22:00:00Z"),"2026-12-21"),true);
+  assert.equal(mvpDue(new Date("2026-12-21T23:10:00Z"),"2026-12-21"),true);
+  assert.equal(mvpDue(new Date("2026-12-21T23:15:00Z"),"2026-12-21"),false);
+  assert.equal(validAutomationSettings({replacements:true,reminders:false,mvp:false}),true);
+  assert.equal(validAutomationSettings({replacements:true,reminders:"true",mvp:false}),false);
+});
+
+test("les relances et le MVP ciblent les titulaires concernés",()=>{
+  const data=fixture();
+  data.players.forEach((p,i)=>{p.discordId="1234567890123456"+String(i).padStart(2,"0");});
+  const ids=Object.values(data.assignments), confirmations:{[id:string]:"confirmed"|"declined"}={
+    [ids[0]]:"confirmed",[ids[1]]:"declined",
+  };
+  assert.equal(pendingRecipients(data,confirmations).length,9);
+  assert.deepEqual([...confirmedStarters(data,confirmations)],[ids[0]]);
+  data.bench=[ids[2]];delete data.assignments[formation.slots[2].slot];
+  assert.equal(pendingRecipients(data,confirmations).length,8);
+});
+
+test("les suggestions privilégient les postes connus et le remplacement efface la note précédente",()=>{
+  const data=fixture(),slot=formation.slots[0].slot,old=data.assignments[slot];
+  data.players.push({id:"bench:1",name:"Banc",number:18},{id:"other:1",name:"Autre",number:null});
+  data.bench=["bench:1"];data.availability={"bench:1":"available","other:1":"maybe"};
+  const result=replacementSuggestions(data,{[old]:"declined"},{"bench:1":[slot]});
+  assert.equal(result[slot][0].id,"bench:1");
+  assert.equal(result[slot][0].reason,"A déjà joué à ce poste");
+  assert.equal(result[slot].length,1);
+  const updated=replaceStarter(data,slot,"bench:1")!;
+  assert.equal(updated.assignments[slot],"bench:1");
+  assert.equal(updated.debrief.ratings[slot],undefined);
+  assert.equal(updated.bench.length,0);
+  assert.equal(data.assignments[slot],old);
+  assert.equal(replaceStarter(data,slot,Object.values(data.assignments)[1]),null);
+});

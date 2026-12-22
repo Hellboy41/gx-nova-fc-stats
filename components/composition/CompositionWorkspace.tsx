@@ -5,6 +5,9 @@ import { ClipboardList, Download, Eye, Home, LogOut, RefreshCw, Save, Send, Sett
 import { TacticalPitch } from "@/components/lineups/TacticalPitch";
 import Link from "next/link";
 import { PresenceLinks } from "@/components/composition/PresenceLinks";
+import { AutomationSettings } from "@/components/composition/AutomationSettings";
+import { ReplacementSuggestions } from "@/components/composition/ReplacementSuggestions";
+import { replaceStarter } from "@/lib/composition/automations";
 import type { Confirmations } from "@/lib/composition/confirmation";
 import { MvpPanel } from "@/components/composition/MvpPanel";
 import { SessionCalendar } from "@/components/composition/SessionCalendar";
@@ -93,6 +96,7 @@ export function CompositionWorkspace() {
   const [sessionActionNotice,setSessionActionNotice]=useState("");
   const [sessionActionError,setSessionActionError]=useState("");
   const [listRevision,setListRevision]=useState(0);
+  const [automationRevision,setAutomationRevision]=useState(0);
   const [rosterId,setRosterId]=useState("");
   const [date,setDate]=useState(()=>todayParis());
   const [tab,setTab]=useState<Tab>("lineup");
@@ -327,25 +331,42 @@ export function CompositionWorkspace() {
       change(old=>mergeSource(old,r.data,replace));setMessage("Effectif et disponibilités importés dans le brouillon.");
     } catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
-  async function save() {
-    if(!draft||!canWrite)return;
-    if(!validateAnnouncement(announcementOf(draft))) {
+  async function save(override?:Composition) {
+    const next=override??draft;
+    if(!next||!canWrite)return;
+    if(!validateAnnouncement(announcementOf(next))) {
       setError("Vérifie le texte de publication, les heures et la limite de 2 000 caractères sur Discord.");return;
     }
     setBusy(true);setError("");setMessage("");
     try{
       if(previewMode) {
         if(!previewOwner) throw new Error("Session de test indisponible.");
-        const valid=validateComposition(draft);
+        const valid=validateComposition(next);
         if(!valid) throw new Error("Composition invalide. Vérifie les joueurs, postes et notes.");
         sessionStorage.setItem(previewKey(previewOwner,rosterId,date),JSON.stringify({data:valid,version:version+1}));
-        setVersion(version+1);setSaved(JSON.stringify(draft));
+        setVersion(version+1);setSaved(JSON.stringify(next));
         setMessage("Brouillon enregistré dans cet onglet pour le test.");return;
       }
-      const r=await requestJson("/api/composition",sendJson("PUT",{rosterId,date,version,data:draft}));
-      setVersion(r.version);setSaved(JSON.stringify(draft));setPosts(r.posts??[]);setRemoteChanged(false);setListRevision(n=>n+1);
+      const r=await requestJson("/api/composition",sendJson("PUT",{rosterId,date,version,data:next}));
+      if(override)setDraft(next);
+      setVersion(r.version);setSaved(JSON.stringify(next));setPosts(r.posts??[]);setRemoteChanged(false);setListRevision(n=>n+1);
       if(r.warnings?.length)setError("Session enregistrée. "+r.warnings.join(" · "));
       else setMessage("Session enregistrée. La composition publiée est actualisée si nécessaire.");
+    } catch(e){setError(errorText(e));}finally{setBusy(false);}
+  }
+  async function replaceSuggested(slot:string,id:string) {
+    if(!draft||!canWrite||dirty||busy||remoteChanged||discordUpdated||previewMode)return;
+    const player=byId.get(id);
+    if(!player||!window.confirm("Remplacer le titulaire du poste "+slot+" par "+player.name+" et actualiser la composition publiée ?"))return;
+    setBusy(true);setError("");setMessage("");
+    try {
+      const current=await requestJson("/api/composition/replacements"+params());
+      if(!current.enabled||!current.suggestions?.[slot]?.some((p:{id:string})=>p.id===id))
+        throw new Error("Cette suggestion a changé. Recharge les disponibilités.");
+      const next=replaceStarter(draft,slot,id);
+      if(!next)throw new Error("Remplacement invalide.");
+      setSelectedSlot(slot);
+      await save(next);
     } catch(e){setError(errorText(e));}finally{setBusy(false);}
   }
   async function publish(kind:PublicationKind) {
@@ -660,6 +681,11 @@ export function CompositionWorkspace() {
               change(old=>({...old,players:old.players.map(p=>p.id===id?{...p,discordId:member.id}:p)}));
               setMessage("Compte associé. Enregistre la session pour activer la confirmation.");
             }}/>
+          {canWrite&&!previewMode&&<ReplacementSuggestions key={rosterId+":"+date+":"+automationRevision} rosterId={rosterId} date={date}
+            version={version} data={draft} confirmations={confirmations} disabled={busy||dirty||remoteChanged||discordUpdated}
+            onReplace={(slot,id)=>void replaceSuggested(slot,id)}/>}
+          <AutomationSettings key={rosterId} rosterId={rosterId} canWrite={canWrite} previewMode={previewMode}
+            onSaved={()=>setAutomationRevision(n=>n+1)}/>
           <section className={card}>
             <h2 className="text-xl font-black text-[#b9a2ff]">Message de publication</h2>
             <p className="mt-1 text-sm text-slate-400">Ces informations accompagnent l’affiche dans le salon Compo.</p>
