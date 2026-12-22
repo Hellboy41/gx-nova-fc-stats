@@ -68,7 +68,7 @@ function mergeSource(current:Composition,source:Composition,replace:boolean):Com
   const used=new Set(Object.values(assignments));
   const bench=source.bench.flatMap(id=>{const target=map.get(id);return target&&!used.has(target)?[target]:[];}).slice(0,12);
   return {...current,players,availability,formation:source.formation,assignments,bench,
-    debrief:{...current.debrief,ratings:{},benchRatings:{},bestSlot:""}};
+    debrief:{...current.debrief,ratings:{},benchRatings:{},bestSlot:"",bestJustification:""}};
 }
 function PlayerRating({name,position,value,disabled,onChange}:{
   name:string;position:string;value?:Rating;disabled:boolean;onChange:(patch:Partial<Rating>)=>void;
@@ -264,7 +264,8 @@ export function CompositionWorkspace() {
       const ratings={...old.debrief.ratings};delete ratings[slot];
       const benchRatings={...old.debrief.benchRatings};delete benchRatings[id];delete benchRatings[previous];
       return {...old,assignments,bench,debrief:{...old.debrief,ratings,benchRatings,
-        bestSlot:old.debrief.bestSlot===slot?"":old.debrief.bestSlot}};
+        bestSlot:old.debrief.bestSlot===slot?"":old.debrief.bestSlot,
+        bestJustification:old.debrief.bestSlot===slot?"":old.debrief.bestJustification}};
     });
     setSelectedSlot(slot);
   }
@@ -277,7 +278,7 @@ export function CompositionWorkspace() {
         if(valid.has(slot))assignments[slot]=id;else removed.push(id);
       }
       return {...old,formation:name,assignments,bench:[...old.bench,...removed].slice(0,12),
-        debrief:{...old.debrief,ratings:{},benchRatings:{},bestSlot:""}};
+        debrief:{...old.debrief,ratings:{},benchRatings:{},bestSlot:"",bestJustification:""}};
     });
     setSelectedSlot("GK");
   }
@@ -456,7 +457,7 @@ export function CompositionWorkspace() {
     });
     setDiscordUpdated(false);setMessage("Réponses des joueurs associés intégrées au brouillon.");
   }
-  function editDebrief(fieldName:"summary"|"staff"|"strengths"|"improvements",value:string) {
+  function editDebrief(fieldName:"summary"|"staff"|"strengths"|"improvements"|"bestJustification",value:string) {
     change(old=>({...old,debrief:{...old.debrief,[fieldName]:value}}));
   }
   function editAnnouncement<K extends keyof Announcement>(key:K,value:Announcement[K]) {
@@ -812,9 +813,20 @@ export function CompositionWorkspace() {
                   disabled={!canWrite||busy} value={draft.debrief[key]} onChange={e=>editDebrief(key,e.target.value)}/></label>)}
             </div>
             <label className="mt-4 block"><span className={label}><Star size={14} className="mr-1 inline text-yellow-400"/> Homme de la session</span>
-              <select className={field} value={draft.debrief.bestSlot} disabled={!canWrite||busy} onChange={e=>change(old=>({...old,debrief:{...old.debrief,bestSlot:e.target.value}}))}>
+              <select className={field} value={draft.debrief.bestSlot} disabled={!canWrite||busy} onChange={e=>{
+                const slot=e.target.value;
+                if(slot===draft.debrief.bestSlot)return;
+                if(draft.debrief.bestJustification?.trim()&&!window.confirm("Changer le joueur effacera son justificatif. Continuer ?"))return;
+                change(old=>({...old,debrief:{...old.debrief,bestSlot:slot,bestJustification:""}}));
+              }}>
                 <option value="">À désigner</option>{slots.filter(s=>draft.assignments[s.slot]).map(s=><option key={s.slot} value={s.slot}>
                   {byId.get(draft.assignments[s.slot])?.name} · {s.slot}</option>)}</select></label>
+            <label className="mt-4 block"><span className={label}>Justificatif de l’homme de la session</span>
+              <textarea className={field} rows={4} maxLength={600} disabled={!canWrite||busy||!draft.debrief.bestSlot}
+                placeholder="Expliquez ce qui a distingué ce joueur pendant la session."
+                value={draft.debrief.bestJustification??""} onChange={e=>editDebrief("bestJustification",e.target.value)}/>
+            </label>
+            <p className="mt-1 text-xs text-slate-400">{(draft.debrief.bestJustification??"").length} / 600 caractères · Affiché en évidence sur le PNG du débrief.</p>
           </section>
           <section className={card}>
             <h2 className="text-lg font-black">Notes et appréciations des joueurs</h2>

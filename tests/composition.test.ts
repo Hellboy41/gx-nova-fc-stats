@@ -405,3 +405,43 @@ test("seule une publication manuelle peut recréer un message supprimé",async()
     {id:"123",missing:false});
   assert.deepEqual(calls,["PATCH"]);
 });
+
+test("le justificatif du joueur de la session est enregistré et les anciens débriefs restent valides",()=>{
+  const data=fixture();
+  const {bestJustification:unused,...legacy}=data.debrief;
+  assert.equal(validateComposition({...data,debrief:legacy})?.debrief.bestJustification,"");
+  const reason="Ses déplacements et son réalisme ont porté l’attaque.";
+  assert.equal(validateComposition({...data,debrief:{...legacy,bestJustification:reason}})?.debrief.bestJustification,reason);
+  assert.equal(validateComposition({...data,debrief:{...legacy,bestJustification:"x".repeat(601)}}),null);
+  assert.equal(validateComposition({...data,debrief:{...legacy,bestJustification:12}}),null);
+  assert.equal(validateComposition({...data,debrief:{...legacy,bestSlot:"",bestJustification:reason}}),null);
+  void unused;
+});
+
+test("le justificatif suit le joueur désigné lors des changements de composition",()=>{
+  const data=fixture(), slot=data.debrief.bestSlot;
+  data.debrief.bestJustification="Un vrai leader défensif.";
+  const template=validateLineupDefault(data)!;
+  assert.equal(applyLineupDefault(data,template).data.debrief.bestJustification,data.debrief.bestJustification);
+  const replacement={id:"bench:1",name:"Remplaçant",number:18};
+  data.players.push(replacement);
+  const updated=replaceStarter(data,slot,replacement.id)!;
+  assert.equal(updated.debrief.bestSlot,"");
+  assert.equal(updated.debrief.bestJustification,"");
+  const otherSlot=formation.slots.find(s=>s.slot!==slot)!.slot;
+  assert.equal(replaceStarter(data,otherSlot,replacement.id)?.debrief.bestJustification,data.debrief.bestJustification);
+});
+
+test("le PNG réserve de la hauteur au justificatif de l’homme de la session",async()=>{
+  const data=fixture();
+  const shortImage=await renderCompositionImage(roster,"2026-12-21","debrief",data);
+  data.debrief.bestJustification=(
+    "Un vrai leader offensivement. Ses déplacements et son réalisme ont porté notre attaque, "+
+    "en pesant sur la défense adverse et en créant des espaces pour ses partenaires. "
+  ).repeat(3).slice(0,600).trim();
+  const longImage=await renderCompositionImage(roster,"2026-12-21","debrief",data);
+  const shortMeta=await sharp(shortImage).metadata(),longMeta=await sharp(longImage).metadata();
+  assert.equal(longMeta.width,1600);
+  assert.ok((longMeta.height??0)>(shortMeta.height??0));
+  if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-debrief-justificatif.png",longImage);
+});

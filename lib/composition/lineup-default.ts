@@ -57,7 +57,8 @@ export function applyLineupDefault(current:Composition,template:LineupDefault):
   const benchRatings=Object.fromEntries(Object.entries(current.debrief.benchRatings??{})
     .filter(([id])=>bench.includes(id)&&current.bench.includes(id)));
   const bestSlot=current.debrief.bestSlot;
+  const retainedBest=bestSlot&&assignments[bestSlot]&&assignments[bestSlot]===current.assignments[bestSlot]?bestSlot:"";
   return {data:{...current,players,formation:template.formation,assignments,bench,
-    debrief:{...current.debrief,ratings,benchRatings,
-      bestSlot:bestSlot&&assignments[bestSlot]&&assignments[bestSlot]===current.assignments[bestSlot]?bestSlot:""}}};
+    debrief:{...current.debrief,ratings,benchRatings,bestSlot:retainedBest,
+      bestJustification:retainedBest?current.debrief.bestJustification:""}}};
 }

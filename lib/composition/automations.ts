@@ -76,5 +76,6 @@ export function replaceStarter(data:Composition,slot:string,id:string):Compositi
   const ratings={...data.debrief.ratings},benchRatings={...data.debrief.benchRatings};
   delete ratings[slot];delete benchRatings[id];
   return {...data,assignments:{...data.assignments,[slot]:id},bench:data.bench.filter(p=>p!==id),
-    debrief:{...data.debrief,ratings,benchRatings,bestSlot:data.debrief.bestSlot===slot?"":data.debrief.bestSlot}};
+    debrief:{...data.debrief,ratings,benchRatings,bestSlot:data.debrief.bestSlot===slot?"":data.debrief.bestSlot,
+      bestJustification:data.debrief.bestSlot===slot?"":data.debrief.bestJustification}};
 }

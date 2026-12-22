@@ -26,7 +26,7 @@ export type CompositionPlayer = { id: string; name: string; number: number | nul
 export type Rating = { rating: number | null; comment: string };
 export type Debrief = {
   summary: string; staff: string; strengths: string; improvements: string;
-  ratings: Record<string, Rating>; benchRatings?: Record<string, Rating>; bestSlot: string;
+  ratings: Record<string, Rating>; benchRatings?: Record<string, Rating>; bestSlot: string; bestJustification?: string;
 };
 export type Composition = {
   formation: string; players: CompositionPlayer[]; assignments: Record<string, string>;
@@ -36,7 +36,7 @@ export type Composition = {
 export const announcementOf = (data:Composition) => data.announcement ?? defaultAnnouncement();
 export type PublicationKind = "composition" | "debrief";
 export const emptyDebrief = (): Debrief => ({
-  summary: "", staff: "", strengths: "", improvements: "", ratings: {}, benchRatings: {}, bestSlot: "",
+  summary: "", staff: "", strengths: "", improvements: "", ratings: {}, benchRatings: {}, bestSlot: "", bestJustification: "",
 });
 export const normalizeName = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/\s+/g," ");
 export function validSessionDate(s: unknown): s is string {
@@ -98,6 +98,8 @@ export function validateComposition(raw: unknown): Composition | null {
   if (texts.some(t => t === null) || typeof d.bestSlot !== "string" ||
       (d.bestSlot !== "" && !Object.hasOwn(assignments,d.bestSlot)) ||
       !d.ratings || typeof d.ratings !== "object" || Array.isArray(d.ratings)) return null;
+  const bestJustification=d.bestJustification===undefined?"":clean(d.bestJustification,600);
+  if(bestJustification===null || (!d.bestSlot && bestJustification)) return null;
   const ratings: Record<string,Rating> = {};
   for (const [slot,rawRating] of Object.entries(d.ratings)) {
     if (!slots.has(slot) || !rawRating || typeof rawRating !== "object") return null;
@@ -120,5 +122,5 @@ export function validateComposition(raw: unknown): Composition | null {
   }
   return { formation:b.formation, players, assignments, bench, availability, announcement,
     debrief:{ summary:texts[0]!, staff:texts[1]!, strengths:texts[2]!, improvements:texts[3]!,
-      ratings, benchRatings, bestSlot:d.bestSlot } };
+      ratings, benchRatings, bestSlot:d.bestSlot, bestJustification } };
 }
