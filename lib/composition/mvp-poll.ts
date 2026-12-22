@@ -86,9 +86,11 @@ export async function syncMvpPoll(id:string) {
   await pause(300);
   return withLock(id,patchLocked);
 }
-export async function publishMvpPoll(rosterId:string,date:string,data:Composition,benchIds:string[]) {
-  const candidates=mvpCandidates(data,benchIds);
-  if(!candidates) throw new Error("Complète les 11 postes et vérifie les remplaçants sélectionnés.");
+export async function publishMvpPoll(rosterId:string,date:string,data:Composition,benchIds:string[],
+  automatic?:{confirmed:ReadonlySet<string>;nonce:string}) {
+  const fullCandidates=mvpCandidates(data,benchIds);
+  const candidates=automatic?fullCandidates?.filter(c=>automatic.confirmed.has(c.id)):fullCandidates;
+  if(!candidates || candidates.length<2) throw new Error("Au moins deux joueurs sont nécessaires pour le sondage.");
   if(!process.env.DISCORD_BOT_TOKEN) throw new Error("Le bot Discord n’est pas configuré.");
   const db=createAdminClient();
   const channel=await db.from("team_composition_channels").select("guild_id,channel_id")
@@ -110,7 +112,8 @@ export async function publishMvpPoll(rosterId:string,date:string,data:Compositio
     if(updated.error) throw new Error("Préparation du sondage impossible.");
     poll={...poll,candidates,is_open:true};
     const {counts,payload,hash}=await render(poll);
-    const sent=await botRequest("/channels/"+poll.channel_id+"/messages","POST",payload);
+    const sent=await botRequest("/channels/"+poll.channel_id+"/messages","POST",
+      automatic?{...payload,nonce:automatic.nonce,enforce_nonce:true}:payload);
     if(!snowflake(sent?.id)) throw new Error("Discord n’a pas confirmé le message.");
     const saved=await db.from("team_composition_mvp_polls").update({message_id:sent.id,rendered_payload_hash:hash})
       .eq("id",poll.id).eq("sync_lock_until",lock);
