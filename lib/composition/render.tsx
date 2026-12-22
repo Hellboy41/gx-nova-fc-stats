@@ -123,15 +123,19 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
     return {key:r.key,slot:r.slot,player:r.player,rating:r.rating?.rating ?? null,lines,height:Math.max(65,lines.length*23+22)};
   });
   const rowTotal=rows.reduce((n,r)=>n+r.height+4,0);
+  const best=byId.get(data.assignments[data.debrief.bestSlot]);
+  const bestLines=wrap(best?(data.debrief.bestJustification?.trim()||"Justificatif non renseigné."):"Aucun joueur désigné.",90);
+  const bestHeight=140+bestLines.length*36;
+  const contentOffset=bestHeight+16;
   const sections=[["BILAN COLLECTIF",data.debrief.summary],["MESSAGE DU STAFF",data.debrief.staff]] as const;
   const sectionLines=sections.map(([,v])=>wrap(v || "À compléter.",92));
-  const topRows=130+sectionLines.reduce((n,l)=>n+Math.max(78, l.length*26+46)+12,0)+44;
+  const topRows=130+contentOffset+sectionLines.reduce((n,l)=>n+Math.max(78, l.length*26+46)+12,0)+44;
   const leftSections=[data.debrief.strengths,data.debrief.improvements].map(v=>wrap(v || "À compléter.",43));
   const leftHeights=leftSections.map(lines=>Math.max(100,lines.length*26+48));
-  if(kind==="debrief") height=Math.max(1200,topRows+rowTotal+35,897+leftHeights[0]+12+leftHeights[1]+35);
+  if(kind==="debrief") height=Math.max(1200+contentOffset,topRows+rowTotal+35,800+contentOffset+leftHeights[0]+12+leftHeights[1]+35);
   const pitchH=650;
   let rowY=topRows;
-  let sectionY=130;
+  let sectionY=130+contentOffset;
   const sectionsUI=sections.map(([title],i)=>{
     const y=sectionY, h=Math.max(78,sectionLines[i].length*26+46);sectionY+=h+12;
     return <Box key={title} x={550} y={y} w={1010} h={h} background={panel} border={"1px solid "+accent+"77"} radius={12}>
@@ -149,7 +153,6 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
       <Lines x={301} y={8} w={698} lines={r.lines} size={17} lineHeight={23}/>
     </Box>;
   });
-  const best=byId.get(data.assignments[data.debrief.bestSlot]);
   const displayName=roster.id==="gx-nova-legacy"?"AY NOVA":roster.name;
   const poster=<div style={{display:"flex",position:"relative",width:1080,height:1460,backgroundColor:"#090c1b",color:white}}>
     <Box x={0} y={0} w={1080} h={8} style={{background:"linear-gradient(90deg, #00aaff, #7951ff, #d400eb)"}}/>
@@ -228,13 +231,21 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
     <Label x={130} y={20} w={width-160} h={38} text={short(displayName.toUpperCase()+"  •  "+dateLabel,75)} size={24} color={gold}/>
     <Label x={130} y={56} w={width-160} h={52} text={label+"  ·  "+data.formation} size={43} italic/>
     <>
-      <Pitch data={data} x={28} y={130} w={500} h={pitchH} accent={accent}/>
-      <Box x={28} y={800} w={500} h={83} background={panel} border={"1px solid "+gold} radius={12}>
-        <Label x={14} y={4} w={470} text="HOMME DE LA SESSION" size={18} color={gold}/>
-        <Label x={14} y={36} w={470} text={best?best.name+"  ·  "+score(data.debrief.ratings[data.debrief.bestSlot]?.rating)+"/10":"À désigner"} size={22}/>
+      <Box x={28} y={130} w={1532} h={bestHeight} background="#19293a" border={"2px solid "+gold} radius={18}>
+        <Box x={0} y={0} w={9} h={bestHeight} background={gold}/>
+        <Label x={26} y={8} w={1200} h={30} text="HOMME DE LA SESSION" size={25} color={gold}/>
+        <Label x={26} y={38} w={1240} h={54} text={best?.name??"À désigner"} size={42} italic/>
+        {best&&data.debrief.ratings[data.debrief.bestSlot]?.rating!=null&&
+          <Box x={1310} y={24} w={194} h={64} background={gold} radius={12}
+            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontWeight:700,fontSize:34,color:ink}}>
+            {score(data.debrief.ratings[data.debrief.bestSlot]?.rating)+" / 10"}
+          </Box>}
+        <Label x={26} y={92} w={1450} h={27} text="JUSTIFICATIF" size={19} color={gold}/>
+        <Lines x={26} y={120} w={1475} lines={bestLines} size={26} lineHeight={36}/>
       </Box>
+      <Pitch data={data} x={28} y={130+contentOffset} w={500} h={pitchH} accent={accent}/>
       {[["POINTS FORTS",data.debrief.strengths,"#40d891"],["AXES DE PROGRÈS",data.debrief.improvements,"#ff7180"]].map(([title,,color],i)=>
-        <Box key={title} x={28} y={897+(i?leftHeights[0]+12:0)} w={500} h={leftHeights[i]} background={panel} border={"1px solid "+color} radius={12}>
+        <Box key={title} x={28} y={800+contentOffset+(i?leftHeights[0]+12:0)} w={500} h={leftHeights[i]} background={panel} border={"1px solid "+color} radius={12}>
           <Label x={13} y={4} w={474} text={title} size={19} color={color}/>
           <Lines x={13} y={39} w={474} lines={leftSections[i]} size={17} lineHeight={26}/>
         </Box>)}
