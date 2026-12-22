@@ -11,20 +11,6 @@ import type { Confirmations, ConfirmationStatus } from "@/lib/composition/confir
 const ink = "#071422", panel = "#102536", gold = "#facc46", white = "#f4f8fc", muted = "#a9c2d2";
 const safeColor = (v:string,fallback:string) => /^#[0-9a-f]{6}$/i.test(v) ? v : fallback;
 const short = (s:string,n:number) => s.length > n ? s.slice(0,n-1) + "…" : s;
-function wrap(value:string, width:number) {
-  const lines:string[] = [];
-  for (const paragraph of value.split(/\n/)) {
-    let line = "";
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      if (line && (line + " " + word).length > width) { lines.push(line); line = ""; }
-      let rest = word;
-      while (rest.length > width) { if (line) { lines.push(line); line = ""; } lines.push(rest.slice(0,width)); rest = rest.slice(width); }
-      if (rest) line = line ? line + " " + rest : rest;
-    }
-    if (line) lines.push(line);
-  }
-  return lines;
-}
 const tone = (n:number|null|undefined) => n == null ? muted : n >= 7.5 ? "#40d891" : n >= 6 ? gold : "#ff7180";
 const score = (n:number|null|undefined) => n == null ? "—" : n.toFixed(1).replace(".",",");
 function Box({x,y,w,h,children,background,border,radius=0,style}:{
@@ -86,6 +72,109 @@ function Pitch({data,x,y,w,h,accent}:{data:Composition;x:number;y:number;w:numbe
     })}
   </Box>;
 }
+
+// Approxime la largeur du texte pour conserver les appréciations entières dans les cartes.
+function fittedLines(value:string,width:number,size:number):string[] {
+  const measure=(s:string)=>Array.from(s.normalize("NFD").replace(/[\u0300-\u036f]/g,"")).reduce((n,c)=>
+    n+(/[ilI1.,:;!'| ]/.test(c)?0.32:/[MW@%Œ]/.test(c)?0.94:/[A-Z0-9]/.test(c)?0.67:0.56),0)*size;
+  const limit=width*0.93, result:string[]=[];
+  for(const paragraph of value.split(/\r?\n/)) {
+    let line="";
+    for(const word of paragraph.split(/\s+/).filter(Boolean)) {
+      if(line && measure(line+" "+word)>limit) {result.push(line);line="";}
+      let rest=Array.from(word);
+      while(rest.length && measure(rest.join(""))>limit) {
+        let count=1;
+        while(count<rest.length && measure(rest.slice(0,count+1).join(""))<=limit) count++;
+        result.push(rest.slice(0,count).join(""));rest=rest.slice(count);
+      }
+      if(rest.length) line=line?line+" "+rest.join(""):rest.join("");
+    }
+    if(line) result.push(line);
+  }
+  return result.length?result:[""];
+}
+
+function debriefPoster({data,displayName,dateLabel,accent,logo,label,width=2160}:{
+  data:Composition;displayName:string;dateLabel:string;accent:string;logo:string|null;label:string;width?:number;
+}) {
+  const margin=32,gap=20,left=608,rightX=margin+left+gap,right=width-margin-rightX;
+  const half=(right-gap)/2, top=132;
+  const byId=new Map(data.players.map(p=>[p.id,p]));
+  const best=byId.get(data.assignments[data.debrief.bestSlot]);
+  const bestRating=data.debrief.ratings[data.debrief.bestSlot]?.rating;
+  const reason=best?(data.debrief.bestJustification?.trim()||"Justificatif non renseigné."):"Aucun joueur désigné.";
+  const reasonLines=fittedLines(reason,right-390,25);
+  const bestNameLines=fittedLines(best?.name??"À désigner",320,32);
+  const bestH=Math.max(126,54+reasonLines.length*33+12,44+bestNameLines.length*38+38);
+  const sections=[
+    {title:"BILAN COLLECTIF",text:data.debrief.summary,color:gold},
+    {title:"MESSAGE DU STAFF",text:data.debrief.staff,color:accent},
+    {title:"POINTS FORTS",text:data.debrief.strengths,color:"#40d891"},
+    {title:"AXES DE PROGRÈS",text:data.debrief.improvements,color:"#ff7180"},
+  ].map(s=>({...s,lines:fittedLines(s.text.trim()||"À compléter.",half-32,24)}));
+  const sectionHeight=(lines:string[])=>Math.max(108,48+lines.length*31+12);
+  const firstH=Math.max(...sections.slice(0,2).map(s=>sectionHeight(s.lines)));
+  const secondH=Math.max(...sections.slice(2).map(s=>sectionHeight(s.lines)));
+  const sectionUI=sections.map((s,i)=><Box key={s.title} x={rightX+(i%2)*(half+gap)}
+    y={top+bestH+gap+(i<2?0:firstH+gap)} w={half} h={i<2?firstH:secondH}
+    background={panel} border={"1px solid "+s.color+"88"} radius={14}>
+    <Label x={16} y={7} w={half-32} h={32} text={s.title} size={23} color={s.color}/>
+    <Lines x={16} y={44} w={half-32} lines={s.lines} size={24} lineHeight={31}/>
+  </Box>);
+  const overviewH=Math.max(604,bestH+gap+firstH+gap+secondH);
+  const ratings=[
+    ...(compositionFormation(data.formation)?.slots??[]).map(s=>({slot:s.slot,player:byId.get(data.assignments[s.slot]),rating:data.debrief.ratings[s.slot]})),
+    ...data.bench.filter(id=>data.debrief.benchRatings?.[id] &&
+      (data.debrief.benchRatings[id].rating!=null || data.debrief.benchRatings[id].comment))
+      .map(id=>({slot:"REM",player:byId.get(id),rating:data.debrief.benchRatings?.[id]})),
+  ];
+  const cardW=(width-2*margin-2*gap)/3;
+  const cards=ratings.map(r=>{
+    const nameLines=fittedLines(r.player?.name??"Libre",cardW-185,28);
+    const lines=fittedLines(r.rating?.comment||"Appréciation non renseignée.",cardW-32,24);
+    const headerH=Math.max(44,nameLines.length*32+8);
+    return {...r,nameLines,lines,headerH,h:headerH+lines.length*31+20};
+  });
+  const ratingsY=top+overviewH+24;
+  let y=ratingsY+44;
+  const cardUI:React.ReactNode[]=[];
+  for(let i=0;i<cards.length;i+=3) {
+    const row=cards.slice(i,i+3),h=Math.max(...row.map(c=>c.h));
+    row.forEach((c,j)=>cardUI.push(<Box key={i+j} x={margin+j*(cardW+gap)} y={y} w={cardW} h={h} background={panel} radius={12}>
+      <Label x={14} y={7} w={66} h={32} text={c.slot} size={20} color={accent}/>
+      {c.nameLines.map((name,k)=><Label key={k} x={82} y={7+k*32} w={cardW-180} h={32} text={name} size={28}/>)}
+      <Box x={cardW-89} y={8} w={74} h={34} background={tone(c.rating?.rating)} radius={7}
+        style={{alignItems:"center",justifyContent:"center",fontSize:23,fontWeight:900,color:ink}}>{score(c.rating?.rating)}</Box>
+      <Lines x={16} y={c.headerH} w={cardW-32} lines={c.lines} size={24} lineHeight={31}/>
+    </Box>));
+    y+=h+gap;
+  }
+  const height=Math.ceil(Math.max(width*9/16,y+12));
+  const image=<div style={{display:"flex",position:"relative",width,height,backgroundColor:ink,color:white,fontFamily:"sans-serif"}}>
+    <Box x={0} y={0} w={width} h={8} background={accent}/>
+    <Box x={32} y={22} w={86} h={86} background={panel} border={"2px solid "+accent} radius={15}
+      style={{alignItems:"center",justifyContent:"center",fontSize:28,fontWeight:900,color:gold}}>
+      {logo?<img src={logo} alt="" width={76} height={76} style={{objectFit:"contain"}}/>:displayName.slice(0,2).toUpperCase()}
+    </Box>
+    <Label x={138} y={17} w={width-170} h={38} text={short(displayName.toUpperCase()+"  •  "+dateLabel,95)} size={27} color={gold}/>
+    <Label x={138} y={52} w={width-170} h={57} text={label+"  ·  "+data.formation} size={49} italic/>
+    <Label x={margin} y={top} w={left} h={33} text="DISPOSITIF DE LA SESSION" size={23} color={gold}/>
+    <Pitch data={data} x={margin} y={top+38} w={left} h={566} accent={accent}/>
+    <Box x={rightX} y={top} w={right} h={bestH} background="#19293a" border={"2px solid "+gold} radius={16}>
+      <Box x={0} y={0} w={8} h={bestH} background={gold}/>
+      <Label x={20} y={8} w={330} h={32} text="HOMME DE LA SESSION" size={22} color={gold}/>
+      {bestNameLines.map((name,i)=><Label key={i} x={20} y={40+i*38} w={325} h={38} text={name} size={32} italic/>)}
+      {bestRating!=null&&<Label x={20} y={42+bestNameLines.length*38} w={320} h={32} text={score(bestRating)+" / 10"} size={25} color={gold}/>}
+      <Label x={362} y={8} w={right-382} h={32} text="JUSTIFICATIF" size={22} color={gold}/>
+      <Lines x={362} y={44} w={right-382} lines={reasonLines} size={25} lineHeight={33}/>
+    </Box>
+    {sectionUI}
+    <Label x={margin} y={ratingsY} w={width-2*margin} h={36} text="APPRÉCIATIONS INDIVIDUELLES" size={27} color={gold}/>
+    {cardUI}
+  </div>;
+  return {image,width,height};
+}
 async function logoFor(roster:AtyomRoster) {
   try {
     let bytes:Buffer;
@@ -110,49 +199,6 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
   const dateLabel=new Intl.DateTimeFormat("fr-FR",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"})
     .format(new Date(date+"T12:00:00Z"));
   const label=roster.id==="gx-nova-legacy" ? "L’ŒIL DE NØVA" : "DÉBRIEF DE SESSION";
-  const width=kind==="composition"?1080:1600;
-  let height=kind==="composition"?1460:1200;
-  const ratingRows=[
-    ...slots.map(s=>({key:s.slot,slot:s.slot,player:byId.get(data.assignments[s.slot]),rating:data.debrief.ratings[s.slot]})),
-    ...data.bench.filter(id=>data.debrief.benchRatings?.[id] &&
-      (data.debrief.benchRatings[id].rating!=null || data.debrief.benchRatings[id].comment))
-      .map(id=>({key:"bench:"+id,slot:"REM",player:byId.get(id),rating:data.debrief.benchRatings?.[id]})),
-  ];
-  const rows=ratingRows.map(r=>{
-    const lines=wrap(r.rating?.comment || "Appréciation non renseignée.",67);
-    return {key:r.key,slot:r.slot,player:r.player,rating:r.rating?.rating ?? null,lines,height:Math.max(65,lines.length*23+22)};
-  });
-  const rowTotal=rows.reduce((n,r)=>n+r.height+4,0);
-  const best=byId.get(data.assignments[data.debrief.bestSlot]);
-  const bestLines=wrap(best?(data.debrief.bestJustification?.trim()||"Justificatif non renseigné."):"Aucun joueur désigné.",90);
-  const bestHeight=140+bestLines.length*36;
-  const contentOffset=bestHeight+16;
-  const sections=[["BILAN COLLECTIF",data.debrief.summary],["MESSAGE DU STAFF",data.debrief.staff]] as const;
-  const sectionLines=sections.map(([,v])=>wrap(v || "À compléter.",92));
-  const topRows=130+contentOffset+sectionLines.reduce((n,l)=>n+Math.max(78, l.length*26+46)+12,0)+44;
-  const leftSections=[data.debrief.strengths,data.debrief.improvements].map(v=>wrap(v || "À compléter.",43));
-  const leftHeights=leftSections.map(lines=>Math.max(100,lines.length*26+48));
-  if(kind==="debrief") height=Math.max(1200+contentOffset,topRows+rowTotal+35,800+contentOffset+leftHeights[0]+12+leftHeights[1]+35);
-  const pitchH=650;
-  let rowY=topRows;
-  let sectionY=130+contentOffset;
-  const sectionsUI=sections.map(([title],i)=>{
-    const y=sectionY, h=Math.max(78,sectionLines[i].length*26+46);sectionY+=h+12;
-    return <Box key={title} x={550} y={y} w={1010} h={h} background={panel} border={"1px solid "+accent+"77"} radius={12}>
-      <Label x={18} y={4} w={960} h={30} text={title} size={19} color={gold}/>
-      <Lines x={18} y={35} w={974} lines={sectionLines[i]} size={20} lineHeight={26}/>
-    </Box>;
-  });
-  const rowUI=rows.map((r)=>{
-    const y=rowY;rowY+=r.height+4;
-    return <Box key={r.key} x={550} y={y} w={1010} h={r.height} background={panel} radius={8}>
-      <Label x={9} y={8} w={65} h={34} text={r.slot} size={17} color={accent}/>
-      <Label x={76} y={8} w={156} h={34} text={short(r.player?.name ?? "Libre",14)} size={18}/>
-      <Box x={234} y={10} w={55} h={34} background={tone(r.rating)} radius={7}
-        style={{alignItems:"center",justifyContent:"center",fontSize:18,fontWeight:900,color:ink}}>{score(r.rating)}</Box>
-      <Lines x={301} y={8} w={698} lines={r.lines} size={17} lineHeight={23}/>
-    </Box>;
-  });
   const displayName=roster.id==="gx-nova-legacy"?"AY NOVA":roster.name;
   const poster=<div style={{display:"flex",position:"relative",width:1080,height:1460,backgroundColor:"#090c1b",color:white}}>
     <Box x={0} y={0} w={1080} h={8} style={{background:"linear-gradient(90deg, #00aaff, #7951ff, #d400eb)"}}/>
@@ -222,38 +268,16 @@ export async function renderCompositionImage(roster:AtyomRoster,date:string,kind
     </Box>
     <Label x={28} y={1433} w={1000} h={24} text="VERT · PRÉSENCE CONFIRMÉE     ROUGE · ABSENCE CONFIRMÉE" size={17} color="#b9a2ff"/>
   </div>;
-  const img=kind==="composition"?poster:<div style={{display:"flex",position:"relative",width,height,backgroundColor:ink,color:white,fontFamily:"sans-serif"}}>
-    <Box x={0} y={0} w={width} h={8} background={accent}/>
-    <Box x={32} y={24} w={80} h={80} background={panel} border={"2px solid "+accent} radius={15}
-      style={{alignItems:"center",justifyContent:"center",fontSize:28,fontWeight:900,color:gold}}>
-      {logo?<img src={logo} alt="" width={72} height={72} style={{objectFit:"contain"}}/>:roster.name.slice(0,2).toUpperCase()}
-    </Box>
-    <Label x={130} y={20} w={width-160} h={38} text={short(displayName.toUpperCase()+"  •  "+dateLabel,75)} size={24} color={gold}/>
-    <Label x={130} y={56} w={width-160} h={52} text={label+"  ·  "+data.formation} size={43} italic/>
-    <>
-      <Box x={28} y={130} w={1532} h={bestHeight} background="#19293a" border={"2px solid "+gold} radius={18}>
-        <Box x={0} y={0} w={9} h={bestHeight} background={gold}/>
-        <Label x={26} y={8} w={1200} h={30} text="HOMME DE LA SESSION" size={25} color={gold}/>
-        <Label x={26} y={38} w={1240} h={54} text={best?.name??"À désigner"} size={42} italic/>
-        {best&&data.debrief.ratings[data.debrief.bestSlot]?.rating!=null&&
-          <Box x={1310} y={24} w={194} h={64} background={gold} radius={12}
-            style={{alignItems:"center",justifyContent:"center",fontFamily:"Barlow Condensed",fontWeight:700,fontSize:34,color:ink}}>
-            {score(data.debrief.ratings[data.debrief.bestSlot]?.rating)+" / 10"}
-          </Box>}
-        <Label x={26} y={92} w={1450} h={27} text="JUSTIFICATIF" size={19} color={gold}/>
-        <Lines x={26} y={120} w={1475} lines={bestLines} size={26} lineHeight={36}/>
-      </Box>
-      <Pitch data={data} x={28} y={130+contentOffset} w={500} h={pitchH} accent={accent}/>
-      {[["POINTS FORTS",data.debrief.strengths,"#40d891"],["AXES DE PROGRÈS",data.debrief.improvements,"#ff7180"]].map(([title,,color],i)=>
-        <Box key={title} x={28} y={800+contentOffset+(i?leftHeights[0]+12:0)} w={500} h={leftHeights[i]} background={panel} border={"1px solid "+color} radius={12}>
-          <Label x={13} y={4} w={474} text={title} size={19} color={color}/>
-          <Lines x={13} y={39} w={474} lines={leftSections[i]} size={17} lineHeight={26}/>
-        </Box>)}
-      {sectionsUI}
-      <Label x={550} y={topRows-40} w={1000} h={36} text="APPRÉCIATIONS INDIVIDUELLES" size={23} color={gold}/>
-      {rowUI}
-    </>
-  </div>;
+  let debrief=debriefPoster({data,displayName,dateLabel,accent,logo,label});
+  // Les sessions très détaillées gardent une orientation paysage sans supprimer de texte.
+  if(kind==="debrief" && debrief.height>debrief.width*0.78) {
+    debrief=debriefPoster({data,displayName,dateLabel,accent,logo,label,width:2880});
+    if(debrief.height>debrief.width*0.78)
+      debrief=debriefPoster({data,displayName,dateLabel,accent,logo,label,width:3600});
+  }
+  const width=kind==="composition"?1080:debrief.width;
+  const height=kind==="composition"?1460:debrief.height;
+  const img=kind==="composition"?poster:debrief.image;
   const fontDir=path.join(process.cwd(),"public","fonts","barlow");
   const [bold,italic,regular]=await Promise.all([
     readFile(path.join(fontDir,"bold.woff")),readFile(path.join(fontDir,"bold-italic.woff")),

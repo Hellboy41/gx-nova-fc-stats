@@ -58,7 +58,8 @@ async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,by
     allowed_mentions:{parse:kind==="composition" && method==="POST" && announcement.mentionEveryone?["everyone"]:[]},
     ...(!botChannel && method==="POST"?{username:(roster.id==="gx-nova-legacy"?"AY NOVA":roster.name).slice(0,80)}:{}),
     ...(buttons?{components:buttons}:{}),
-    embeds:[{...presence,image:{url:"attachment://"+filename}}],
+    // Un PNG joint directement profite de l’affichage des médias de Discord.
+    embeds:kind==="debrief"?[]:[{...presence,image:{url:"attachment://"+filename}}],
     attachments:[{id:0,filename}],
   };
   const form=new FormData();

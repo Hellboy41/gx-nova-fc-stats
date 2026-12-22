@@ -62,7 +62,11 @@ test("génère des PNG pour la composition et le débrief",async()=>{
     const bytes=await renderCompositionImage(roster,"2026-12-21",kind,fixture());
     const metadata=await sharp(bytes).metadata();
     assert.equal(metadata.format,"png");
-    assert.equal(metadata.width,kind==="composition"?1080:1600);
+    if(kind==="composition") assert.equal(metadata.width,1080);
+    else {
+      assert.ok([2160,2880,3600].includes(metadata.width??0));
+      assert.ok((metadata.width??0)>(metadata.height??0));
+    }
     if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-"+kind+".png",bytes);
   }
 });
@@ -460,7 +464,8 @@ test("le PNG réserve de la hauteur au justificatif de l’homme de la session",
   ).repeat(3).slice(0,600).trim();
   const longImage=await renderCompositionImage(roster,"2026-12-21","debrief",data);
   const shortMeta=await sharp(shortImage).metadata(),longMeta=await sharp(longImage).metadata();
-  assert.equal(longMeta.width,1600);
-  assert.ok((longMeta.height??0)>(shortMeta.height??0));
+  assert.ok((longMeta.width??0)>(longMeta.height??0));
+  assert.ok((longMeta.width??0)>=(shortMeta.width??0));
+  if(longMeta.width===shortMeta.width) assert.ok((longMeta.height??0)>=(shortMeta.height??0));
   if(process.env.COMPOSITION_TEST_IMAGES) await writeFile("/tmp/atyom-debrief-justificatif.png",longImage);
 });
