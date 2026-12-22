@@ -595,7 +595,6 @@ export function CompositionWorkspace() {
                 <select className={field} disabled={!canWrite||busy} value={draft.formation} onChange={e=>changeFormation(e.target.value)}>
                   {COMPOSITION_FORMATIONS.map(f=><option key={f.name} value={f.name}>{f.name}</option>)}</select></label>
               <span className="text-sm font-bold text-[#facc46]">{validCount} / 11 titulaires</span>
-              {canWrite&&<button className={button} disabled={busy} onClick={()=>void importSource(true)}><RefreshCw size={16}/> Importer la composition existante</button>}
             </div>
           </div>
           <section className={card}>
