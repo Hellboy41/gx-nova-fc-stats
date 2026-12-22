@@ -4,6 +4,8 @@ import { validSessionDate, validateComposition } from "@/lib/composition/model";
 import { syncCompositionPost, channelSettings } from "@/lib/composition/discord";
 import { readConfirmations } from "@/lib/composition/confirmation-server";
 import { builtInPublicationDefault, readPublicationDefault } from "@/lib/composition/announcement-server";
+import { readLineupDefault } from "@/lib/composition/lineup-default-server";
+import { applyLineupDefault } from "@/lib/composition/lineup-default";
 import { applyAvailability, readAvailability, saveDiscordLinks } from "@/lib/composition/availability-discord";
 
 export const dynamic = "force-dynamic";
@@ -22,20 +24,26 @@ export async function GET(request:Request) {
     const auth=await compositionAccess(rosterId);
     if(auth.error) return auth.error;
     if(compositionPreview()) {
-      const data=await sourceComposition(auth.roster!,date,true);
-      return json({data,publicationDefault:builtInPublicationDefault(rosterId),version:0,posts:[],channels:[],botConfigured:false,
+      const [source,lineupDefault]=await Promise.all([sourceComposition(auth.roster!,date,true),readLineupDefault(rosterId)]);
+      const applied=lineupDefault && params.get("source")!=="1"?applyLineupDefault(source,lineupDefault):null;
+      return json({data:applied?.data??source,lineupDefault,lineupDefaultApplied:Boolean(applied&&!applied.error),
+        lineupDefaultWarning:applied?.error??null,publicationDefault:builtInPublicationDefault(rosterId),version:0,posts:[],channels:[],botConfigured:false,
         canWrite:auth.profile!.role!=="viewer",canConfigure:false,
         previewMode:true,previewOwner:auth.profile!.userId});
     }
-    const [session,posts,settings,discord,publicationDefault]=await Promise.all([
-      readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),readAvailability(rosterId,date),readPublicationDefault(rosterId),
+    const [session,posts,settings,discord,publicationDefault,lineupDefault]=await Promise.all([
+      readSession(rosterId,date),readPosts(rosterId,date),channelSettings(rosterId),readAvailability(rosterId,date),
+      readPublicationDefault(rosterId),readLineupDefault(rosterId),
     ]);
     const source=params.get("source")==="1";
     const original=source || !session ? await sourceComposition(auth.roster!,date) : session.payload;
     const base=source || !session ? {...original,announcement:publicationDefault} : original;
-    const {data,changed}=applyAvailability(base,discord.state.responses,discord.links,source?null:session?.updated_at);
+    const availability=applyAvailability(base,discord.state.responses,discord.links,source?null:session?.updated_at);
+    const applied=!session&&!source&&lineupDefault?applyLineupDefault(availability.data,lineupDefault):null;
+    const data=applied?.data??availability.data;
     const confirmations=session?await readConfirmations(rosterId,date,data):{};
-    return json({data,publicationDefault,confirmations,needsSave:changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
+    return json({data,publicationDefault,lineupDefault,lineupDefaultApplied:Boolean(applied&&!applied.error),
+      lineupDefaultWarning:applied?.error??null,confirmations,needsSave:availability.changed,discordAvailability:discord.state,version:session?.version??0,updatedAt:session?.updated_at??null,posts,
       channels:settings.channels,botConfigured:settings.botConfigured,canWrite:auth.profile!.role!=="viewer",
       canConfigure:auth.profile!.role==="admin" && auth.profile!.accessScope==="structure"});
   } catch(e) {

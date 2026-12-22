@@ -252,3 +252,54 @@ test("les champs de l’embed restent dans les limites Discord",()=>{
   assert.ok(embed.fields.every(f=>f.value.length<=1024));
   assert.ok(embed.fields.length<=25);
 });
+
+import { applyLineupDefault, validateLineupDefault } from "@/lib/composition/lineup-default";
+
+test("le modèle conserve le onze et le banc sans données de session",()=>{
+  const data=fixture();
+  data.players.push({id:"bench:1",name:"Banc",number:18,discordId:"123456789012345678"});
+  data.bench=["bench:1"];
+  const template=validateLineupDefault(data);
+  assert.ok(template);
+  assert.deepEqual(Object.keys(template).sort(),["assignments","bench","formation","players"]);
+  assert.equal(template.players.length,12);
+  assert.equal(template.players.at(-1)?.discordId,"123456789012345678");
+  assert.equal(validateLineupDefault({...data,assignments:{}}),null);
+  assert.equal(validateLineupDefault({...data,bench:[data.assignments.GK]}),null);
+});
+
+test("appliquer un modèle préserve les disponibilités et les informations de la date",()=>{
+  const original=fixture(), template=validateLineupDefault(original)!;
+  const current=fixture(), previous=current.assignments.GK;
+  current.players.push({id:"manual:00000000-0000-0000-0000-000000000001",name:"Autre joueur",number:12});
+  current.assignments.GK=current.players.at(-1)!.id;
+  current.availability[previous]="maybe";
+  current.debrief.summary="Bilan de cette date";
+  current.debrief.ratings.GK={rating:8,comment:"Ancien gardien"};
+  current.debrief.bestSlot="GK";
+  const {data,error}=applyLineupDefault(current,template);
+  assert.equal(error,undefined);
+  assert.equal(data.assignments.GK,previous);
+  assert.equal(data.availability[previous],"maybe");
+  assert.equal(data.debrief.summary,"Bilan de cette date");
+  assert.equal(data.debrief.ratings.GK,undefined);
+  assert.equal(data.debrief.bestSlot,"");
+  assert.deepEqual(data.debrief.ratings[formation.slots[0].slot],current.debrief.ratings[formation.slots[0].slot]);
+  assert.equal(current.assignments.GK,current.players.at(-1)!.id);
+});
+
+test("les joueurs manuels du modèle peuvent être ajoutés sans dupliquer l’effectif",()=>{
+  const original=fixture();
+  const id="manual:00000000-0000-0000-0000-000000000001";
+  original.players.push({id,name:"Invité",number:12,discordId:"123456789012345678"});
+  original.assignments.GK=id;
+  const template=validateLineupDefault(original)!;
+  const current=fixture();
+  const result=applyLineupDefault(current,template);
+  assert.equal(result.error,undefined);
+  assert.equal(result.data.assignments.GK,id);
+  assert.equal(result.data.players.filter(p=>p.id===id).length,1);
+  const conflict=fixture();
+  conflict.players.push({id:"other:1",name:"Invité",number:null,discordId:"223456789012345678"});
+  assert.ok(applyLineupDefault(conflict,template).error);
+});
