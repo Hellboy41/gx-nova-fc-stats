@@ -18,6 +18,7 @@ import {
   type Availability, type Composition, type CompositionPlayer, type PublicationKind, type Rating,
 } from "@/lib/composition/model";
 import { formatAnnouncement, messageTemplateOf, validateAnnouncement, type Announcement } from "@/lib/composition/announcement";
+import { DEFAULT_DEBRIEF_MESSAGE, debriefMessageTemplateOf, formatDebriefMessage, validateDebriefMessageTemplate } from "@/lib/composition/debrief-announcement";
 import { applyLineupDefault as applyStoredLineup, validateLineupDefault, type LineupDefault } from "@/lib/composition/lineup-default";
 
 type Roster={id:string;name:string;primary:string;secondary:string};
@@ -338,6 +339,9 @@ export function CompositionWorkspace() {
     if(!validateAnnouncement(announcementOf(next))) {
       setError("Vérifie le texte de publication, les heures et la limite de 2 000 caractères sur Discord.");return;
     }
+    if(!validateDebriefMessageTemplate(debriefMessageTemplateOf(next.debrief))) {
+      setError("Renseigne un message de débrief valide de 2 000 caractères maximum sur Discord.");return;
+    }
     setBusy(true);setError("");setMessage("");
     try{
       if(previewMode) {
@@ -457,7 +461,7 @@ export function CompositionWorkspace() {
     });
     setDiscordUpdated(false);setMessage("Réponses des joueurs associés intégrées au brouillon.");
   }
-  function editDebrief(fieldName:"summary"|"staff"|"strengths"|"improvements"|"bestJustification",value:string) {
+  function editDebrief(fieldName:"summary"|"staff"|"strengths"|"improvements"|"bestJustification"|"discordMessageTemplate",value:string) {
     change(old=>({...old,debrief:{...old.debrief,[fieldName]:value}}));
   }
   function editAnnouncement<K extends keyof Announcement>(key:K,value:Announcement[K]) {
@@ -842,6 +846,23 @@ export function CompositionWorkspace() {
                 name={byId.get(id)?.name??"Joueur"} position="REM"
                 value={draft.debrief.benchRatings?.[id]} disabled={!canWrite||busy}
                 onChange={patch=>editBenchRating(id,patch)}/>)}</div></>}
+          </section>
+          <section className={card}>
+            <h2 className="text-lg font-black">Message Discord du débrief</h2>
+            <p className="mt-1 text-sm text-slate-400">Ce texte accompagne le visuel dans le salon Débrief. Vous pouvez l’adapter pour cette session.</p>
+            <label className="mt-3 block"><span className={label}>Texte de publication</span>
+              <textarea className={field} rows={8} maxLength={2000} disabled={!canWrite||busy}
+                value={debriefMessageTemplateOf(draft.debrief)} onChange={e=>editDebrief("discordMessageTemplate",e.target.value)}/>
+            </label>
+            <p className="mt-1 text-xs text-slate-400">Variables disponibles · {"{date}"} et {"{equipe}"}. La validation par ✅ reste visible dans Discord.</p>
+            {!validateDebriefMessageTemplate(debriefMessageTemplateOf(draft.debrief))&&
+              <p role="alert" className="mt-2 text-sm text-rose-300">Ajoutez un texte valide de 2 000 caractères maximum après remplacement des variables.</p>}
+            <div className="mt-3 flex flex-wrap items-start gap-3">
+              <button type="button" className={button} disabled={!canWrite||busy} onClick={()=>editDebrief("discordMessageTemplate",DEFAULT_DEBRIEF_MESSAGE)}>Rétablir le texte proposé</button>
+              <details className="min-w-0 flex-1 text-sm text-slate-300"><summary className="cursor-pointer py-2 font-bold">Aperçu du message</summary>
+                <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-[#0a1420] p-3">{formatDebriefMessage(date,roster.id==="gx-nova-legacy"?"AY NOVA":roster.name,debriefMessageTemplateOf(draft.debrief))}</p>
+              </details>
+            </div>
           </section>
           <section className={card}><h2 className="mb-3 text-lg font-black">Publication Débrief</h2>{publicationActions("debrief")}</section>
         </div>}

@@ -4,6 +4,7 @@ import { readSession } from "@/lib/composition/server";
 import { renderCompositionImage } from "@/lib/composition/render";
 import { announcementOf, compositionFormation, type Composition, type PublicationKind } from "@/lib/composition/model";
 import { formatAnnouncement } from "@/lib/composition/announcement";
+import { debriefMessageTemplateOf, formatDebriefMessage } from "@/lib/composition/debrief-announcement";
 import { confirmationButtons } from "@/lib/composition/confirmation";
 import { confirmationHash, readConfirmations } from "@/lib/composition/confirmation-server";
 import { presenceEmbed } from "@/lib/composition/presence-presentation";
@@ -49,7 +50,8 @@ async function send(apiUrl:string,method:"POST"|"PATCH",messageId:string|null,by
                     buttons?:ReturnType<typeof confirmationButtons>,presence?:ReturnType<typeof presenceEmbed>) {
   const filename=kind+"-"+date+".png";
   const announcement=announcementOf(data);
-  const content=kind==="composition"?formatAnnouncement(date,data.formation,announcement):"Débrief · "+roster.name+" · "+date;
+  const content=kind==="composition"?formatAnnouncement(date,data.formation,announcement):
+    formatDebriefMessage(date,roster.id==="gx-nova-legacy"?"AY NOVA":roster.name,debriefMessageTemplateOf(data.debrief));
   if(content.length>2000) throw new Error("Le texte de publication dépasse la limite de 2 000 caractères de Discord.");
   const payload={
     content,

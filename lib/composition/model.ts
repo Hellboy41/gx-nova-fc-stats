@@ -1,5 +1,6 @@
 import { ROSTER_FORMATIONS, type Formation } from "@/lib/platform/roster-formations";
 import { defaultAnnouncement, validateAnnouncement, type Announcement } from "@/lib/composition/announcement";
+import { DEFAULT_DEBRIEF_MESSAGE, validateDebriefMessageTemplate } from "@/lib/composition/debrief-announcement";
 
 const position = (slot: string, x: number, y: number) => ({ slot, label: slot, x, y });
 const extra: Formation[] = [
@@ -27,6 +28,7 @@ export type Rating = { rating: number | null; comment: string };
 export type Debrief = {
   summary: string; staff: string; strengths: string; improvements: string;
   ratings: Record<string, Rating>; benchRatings?: Record<string, Rating>; bestSlot: string; bestJustification?: string;
+  discordMessageTemplate?: string;
 };
 export type Composition = {
   formation: string; players: CompositionPlayer[]; assignments: Record<string, string>;
@@ -37,6 +39,7 @@ export const announcementOf = (data:Composition) => data.announcement ?? default
 export type PublicationKind = "composition" | "debrief";
 export const emptyDebrief = (): Debrief => ({
   summary: "", staff: "", strengths: "", improvements: "", ratings: {}, benchRatings: {}, bestSlot: "", bestJustification: "",
+  discordMessageTemplate:DEFAULT_DEBRIEF_MESSAGE,
 });
 export const normalizeName = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/\s+/g," ");
 export function validSessionDate(s: unknown): s is string {
@@ -92,6 +95,9 @@ export function validateComposition(raw: unknown): Composition | null {
   const announcement = b.announcement === undefined ? defaultAnnouncement() : validateAnnouncement(b.announcement);
   if(!announcement) return null;
   const d = b.debrief as Record<string,unknown>;
+  const discordMessageTemplate=validateDebriefMessageTemplate(
+    d.discordMessageTemplate===undefined?DEFAULT_DEBRIEF_MESSAGE:d.discordMessageTemplate);
+  if(!discordMessageTemplate) return null;
   const fields = ["summary","staff","strengths","improvements"] as const;
   const clean = (v: unknown, max: number) => typeof v === "string" && v.length <= max ? v.trim() : null;
   const texts = fields.map(f => clean(d[f], 600));
@@ -122,5 +128,5 @@ export function validateComposition(raw: unknown): Composition | null {
   }
   return { formation:b.formation, players, assignments, bench, availability, announcement,
     debrief:{ summary:texts[0]!, staff:texts[1]!, strengths:texts[2]!, improvements:texts[3]!,
-      ratings, benchRatings, bestSlot:d.bestSlot, bestJustification } };
+      ratings, benchRatings, bestSlot:d.bestSlot, bestJustification, discordMessageTemplate } };
 }
