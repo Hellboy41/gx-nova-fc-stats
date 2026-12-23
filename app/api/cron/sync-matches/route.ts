@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { refreshDiscordPublications } from "@/lib/discord/publish";
 import { parisDay } from "@/lib/discord/week";
 import { addProgrammeDays } from "@/lib/programme-period";
+import { maintainRecruitmentCommands } from "@/lib/discord/recruitment-server";
 import {
   EaSyncError,
   syncEaMatches,
@@ -40,6 +41,11 @@ export async function GET(
       }
     );
   }
+
+  after(async () => {
+    try { await maintainRecruitmentCommands(); }
+    catch { console.error("Entretien des aperçus de recrutement impossible."); }
+  });
 
   const run = await startEaSyncRun("cron");
 

@@ -37,5 +37,6 @@ export const recruitmentCommand={
     {type:3,name:"poste",description:"Poste du joueur",required:true,choices:RECRUITMENT_POSITIONS.map(p=>({name:p,value:p}))},
     {type:4,name:"numero",description:"Numéro de maillot",required:false,min_value:1,max_value:99},
     {type:3,name:"message",description:"Texte personnalisé (facultatif)",required:false,max_length:700},
+    {type:11,name:"photo",description:"Photo de profil personnalisée (PNG, JPG ou WebP, 8 Mo max.)",required:false,file_types:[".png",".jpg",".jpeg",".webp"]},
   ],
 };
