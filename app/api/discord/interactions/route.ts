@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { syncConfirmedComposition } from "@/lib/composition/confirmation-sync";
 import { syncMvpPoll } from "@/lib/composition/mvp-poll";
 import { syncAvailabilityMessage } from "@/lib/composition/availability-publication";
+import { recruitmentInteraction } from "@/lib/discord/recruitment-interactions";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
 export const maxDuration=60;
@@ -19,7 +20,9 @@ export async function POST(request:Request) {
   let event;
   try { event=JSON.parse(body); } catch { return new Response(null,{status:400}); }
   if(event.type===1) return Response.json({type:1});
-  if(process.env.VERCEL_ENV==="preview") return reply("Les disponibilités sont désactivées en test.");
+  if(process.env.VERCEL_ENV==="preview") return reply("Les interactions sont désactivées en test.");
+  const recruitment=recruitmentInteraction(event);
+  if(recruitment) return recruitment;
   if(event.type!==3) return reply("Interaction inconnue.");
   const user=event.member?.user;
   if(event.data?.component_type===2 && typeof event.data?.custom_id==="string" &&
