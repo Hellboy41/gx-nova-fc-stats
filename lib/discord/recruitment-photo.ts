@@ -9,10 +9,12 @@ export function validAttachmentUrl(value:unknown,id:string) {
   if(typeof value!=="string"||!validSnowflake(id)) return false;
   try {
     const url=new URL(value);
-    const match=url.pathname.match(/^\/attachments\/(\d{15,24})\/(\d{15,24})\/([^/]+)$/);
+    // Les fichiers des commandes peuvent utiliser le chemin temporaire
+    // /ephemeral-attachments/. Certains liens incluent aussi un identifiant de message.
+    const match=url.pathname.match(/^\/(?:ephemeral-)?attachments\/(?:\d{1,24}\/){1,2}(\d{15,24})\/([^/]+)$/);
     if(url.protocol!=="https:"||url.hostname!=="cdn.discordapp.com"||url.port||url.username||url.password||url.hash||
-       !match||match[2]!==id) return false;
-    const filename=decodeURIComponent(match[3]);
+       !match||match[1]!==id) return false;
+    const filename=decodeURIComponent(match[2]);
     if(/[\/\\\u0000-\u001f]/.test(filename)||filename==="."||filename==="..") return false;
     return Array.from(url.searchParams.keys()).every(k=>["ex","is","hm"].includes(k));
   } catch { return false; }
@@ -53,10 +55,19 @@ export async function normalizeRecruitmentPhoto(bytes:Buffer) {
 }
 
 export async function downloadRecruitmentPhoto(attachment:RecruitmentAttachment|undefined,id:string) {
-  if(!attachment||attachment.id!==id||!validAttachmentUrl(attachment.url,id)||
-     typeof attachment.size!=="number"||!Number.isSafeInteger(attachment.size)||attachment.size<1||attachment.size>MAX_BYTES)
-    throw new Error("Photo jointe invalide. Utilise une image PNG, JPG ou WebP de 8 Mo maximum.");
-  const response=await fetch(attachment.url!,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});
+  if(!attachment||(attachment.id!==undefined&&attachment.id!==id))
+    throw new Error("Pièce jointe Discord introuvable. Ajoute de nouveau la photo à la commande.");
+  if(!validAttachmentUrl(attachment.url,id))
+    throw new Error("Adresse de la photo Discord non reconnue. Ajoute de nouveau la photo à la commande.");
+  if(attachment.size!==undefined && (!Number.isSafeInteger(attachment.size)||attachment.size<1||attachment.size>MAX_BYTES))
+    throw new Error("Photo trop volumineuse ou taille invalide. Maximum 8 Mo.");
+  let response:Response;
+  try {
+    response=await fetch(attachment.url!,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});
+  } catch {
+    throw new Error("Téléchargement de la photo Discord impossible. Ajoute de nouveau la photo.");
+  }
+  if(!response.ok) throw new Error("Discord n’a pas fourni la photo (HTTP "+response.status+"). Ajoute-la de nouveau.");
   return normalizeRecruitmentPhoto(await readLimited(response));
 }
 
