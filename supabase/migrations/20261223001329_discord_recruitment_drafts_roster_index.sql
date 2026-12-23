@@ -1,0 +1,1 @@
+create index team_discord_recruitment_drafts_roster on public.team_discord_recruitment_drafts(roster_id);

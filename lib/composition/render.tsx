@@ -312,7 +312,7 @@ function debriefPoster({data,displayName,dateLabel,accent,logo,label,width=2160}
   </div>;
   return {image,width,height};
 }
-async function logoFor(roster:AtyomRoster) {
+export async function logoFor(roster:AtyomRoster) {
   try {
     let bytes:Buffer;
     if(roster.id==="gx-nova-legacy") {

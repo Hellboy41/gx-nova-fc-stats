@@ -13,6 +13,7 @@ import { MvpPanel } from "@/components/composition/MvpPanel";
 import { SessionCalendar } from "@/components/composition/SessionCalendar";
 import type { SessionListItem } from "@/lib/composition/session-list";
 import { DiscordBotChannels } from "@/components/composition/DiscordBotChannels";
+import { DiscordRecruitmentSettings } from "@/components/composition/DiscordRecruitmentSettings";
 import { EveningResultsPanel } from "@/components/composition/EveningResultsPanel";
 import {
   AVAILABILITY, COMPOSITION_FORMATIONS, announcementOf, compositionFormation, normalizeName, todayParis, validateComposition,
@@ -878,6 +879,7 @@ export function CompositionWorkspace() {
             const r=await requestJson("/api/composition"+params()) as SessionResponse;
             setChannels(r.channels??[]);setDiscordAvailability(r.discordAvailability??null);
           }}/>}
+          {botConfigured&&!previewMode&&<DiscordRecruitmentSettings key={rosterId} rosterId={rosterId}/>}
           <p className="mt-4 text-sm text-slate-400">Vous pouvez aussi utiliser les webhooks des salons. Les adresses sont chiffrées côté serveur.</p>
           {(["composition","debrief"] as const).map(kind=><form key={kind} className="mt-4 space-y-2" onSubmit={e=>{e.preventDefault();void configure(kind);}}>
             <label><span className={label}>{kind==="composition"?"Salon Compo":"Salon Débrief"} · {channels.some(c=>c.kind===kind)?"Configuré":"À configurer"}</span>
