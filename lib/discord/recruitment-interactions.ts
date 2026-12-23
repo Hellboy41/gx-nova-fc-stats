@@ -1,7 +1,8 @@
 import { after } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { activeRosterById } from "@/lib/platform/rosters";
-import { recruitmentSettingsForGuild } from "@/lib/discord/recruitment-server";
+import { recruitmentSettingsForGuild, refreshRecruitmentCommand } from "@/lib/discord/recruitment-server";
+import { downloadRecruitmentPhoto, type RecruitmentAttachment } from "@/lib/discord/recruitment-photo";
 import { discordAvatarUrl, recruitmentAuthorized, recruitmentMessage, recruitmentName, validAvatarUrl,
   validPosition, validSnowflake } from "@/lib/discord/recruitment";
 import { renderRecruitmentImage } from "@/lib/discord/recruitment-render";
@@ -14,10 +15,10 @@ type Event={
   member?:Member;
   data?:{id?:string;name?:string;custom_id?:string;component_type?:number;
     options?:Array<{name:string;value:string|number}>;
-    resolved?:{users?:Record<string,User>;members?:Record<string,Member>}};
+    resolved?:{users?:Record<string,User>;members?:Record<string,Member>;attachments?:Record<string,RecruitmentAttachment>}};
 };
 type Draft={id:string;roster_id:string;guild_id:string;channel_id:string;author_id:string;player_id:string;
-  player_name:string;avatar_url:string;position:string;shirt_number:number|null;message:string;status:string;expires_at:string};
+  player_name:string;avatar_url:string;custom_photo:string|null;position:string;shirt_number:number|null;message:string;status:string;expires_at:string};
 const privateReply=(content:string)=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 function validCallback(e:Event) {
   return validSnowflake(e.application_id) && typeof e.token==="string" && /^[a-zA-Z0-9._-]{20,250}$/.test(e.token);
@@ -48,10 +49,11 @@ async function prepare(e:Event) {
   if(!settings || settings.command_id!==e.data?.id || !recruitmentAuthorized(e.member?.roles,settings.staff_role_id))
     throw new Error("Cette commande est réservée au rôle Staff configuré.");
   const options=new Map((e.data?.options??[]).map(o=>[o.name,o.value]));
-  const playerId=options.get("joueur"),position=options.get("poste"),numberValue=options.get("numero"),custom=options.get("message");
+  const playerId=options.get("joueur"),position=options.get("poste"),numberValue=options.get("numero"),custom=options.get("message"),photoId=options.get("photo");
   if(!validSnowflake(playerId)||!validPosition(position)||
       (numberValue!==undefined && (typeof numberValue!=="number"||!Number.isInteger(numberValue)||numberValue<1||numberValue>99)) ||
-      (custom!==undefined && (typeof custom!=="string"||custom.length>700||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(custom))))
+      (custom!==undefined && (typeof custom!=="string"||custom.length>700||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(custom))) ||
+      (photoId!==undefined && !validSnowflake(photoId)))
     throw new Error("Informations de recrutement invalides.");
   const user=e.data?.resolved?.users?.[playerId],member=e.data?.resolved?.members?.[playerId];
   if(!user || user.id!==playerId || !member || user.bot) throw new Error("Choisis un membre du serveur.");
@@ -63,17 +65,24 @@ async function prepare(e:Event) {
   const number=typeof numberValue==="number"?numberValue:null;
   const message=recruitmentMessage(playerName,roster.id==="gx-nova-legacy"?"AY NOVA":roster.name,position,number,
     typeof custom==="string"?custom:undefined);
-  const visual={playerName,position,number,avatarUrl:avatar};
+  const customPhoto=typeof photoId==="string"
+    ?await downloadRecruitmentPhoto(e.data?.resolved?.attachments?.[photoId],photoId):null;
+  const visual={playerName,position,number,avatarUrl:avatar,customPhoto};
+  const refresh=validSnowflake(e.application_id)
+    ?refreshRecruitmentCommand(settings,e.application_id).then(()=>settings.command_revision<2).catch(()=>false)
+    :Promise.resolve(false);
   const image=await renderRecruitmentImage(roster,visual);
   const db=createAdminClient();
   // Les anciens aperçus privés sont purgés au fil des utilisations.
   await db.from("team_discord_recruitment_drafts").delete().lt("expires_at",new Date(Date.now()-86400000).toISOString());
   const {data:draft,error}=await db.from("team_discord_recruitment_drafts").insert({
     roster_id:roster.id,guild_id:guild,channel_id:settings.channel_id,author_id:author.id,player_id:playerId,
-    player_name:playerName,avatar_url:avatar,position,shirt_number:number,message,
+    player_name:playerName,avatar_url:avatar,custom_photo:customPhoto,position,shirt_number:number,message,
   }).select("id").single();
   if(error || !uuid(draft?.id)) throw new Error("Impossible de préparer l’annonce.");
-  await editOriginal(e,message+"\n\nAperçu privé · Publication dans <#"+settings.channel_id+">.",{image,draftId:draft.id});
+  const updated=await refresh;
+  await editOriginal(e,message+"\n\nAperçu privé · Publication dans <#"+settings.channel_id+">."+
+    (updated?"\nLa nouvelle option photo sera disponible à la prochaine commande.":""),{image,draftId:draft.id});
 }
 async function updateDraft(e:Event,id:string,action:"publish"|"cancel") {
   const guild=e.guild_id,author=e.member?.user;
@@ -88,7 +97,7 @@ async function updateDraft(e:Event,id:string,action:"publish"|"cancel") {
   if(draft.guild_id!==guild || draft.roster_id!==settings.roster_id || draft.channel_id!==settings.channel_id ||
      draft.author_id!==author.id) throw new Error("Cet aperçu n’est pas accessible.");
   const now=new Date().toISOString();
-  const claim=await db.from("team_discord_recruitment_drafts").update({status:action==="cancel"?"cancelled":"publishing"})
+  const claim=await db.from("team_discord_recruitment_drafts").update(action==="cancel"?{status:"cancelled",custom_photo:null}:{status:"publishing"})
     .eq("id",id).eq("status","pending").gt("expires_at",now).select("id").maybeSingle();
   if(claim.error || !claim.data) throw new Error("Cet aperçu a expiré ou a déjà été traité.");
   if(action==="cancel") { await editOriginal(e,"Annonce annulée.");return; }
@@ -100,7 +109,7 @@ async function updateDraft(e:Event,id:string,action:"publish"|"cancel") {
     const token=process.env.DISCORD_BOT_TOKEN;
     if(!token) throw new Error("Le bot Discord n’est pas configuré.");
     const image=await renderRecruitmentImage(roster,{playerName:draft.player_name,position:draft.position,
-      number:draft.shirt_number,avatarUrl:draft.avatar_url});
+      number:draft.shirt_number,avatarUrl:draft.avatar_url,customPhoto:draft.custom_photo});
     const form=new FormData();
     form.set("payload_json",JSON.stringify({content:draft.message,allowed_mentions:{parse:[]},
       attachments:[{id:0,filename:"recrutement.png"}]}));
@@ -115,7 +124,7 @@ async function updateDraft(e:Event,id:string,action:"publish"|"cancel") {
     }
     const result=await response.json() as {id?:string};
     if(!validSnowflake(result.id)) throw new Error("Discord n’a pas confirmé le message.");
-    const saved=await db.from("team_discord_recruitment_drafts").update({status:"published",discord_message_id:result.id}).eq("id",id);
+    const saved=await db.from("team_discord_recruitment_drafts").update({status:"published",discord_message_id:result.id,custom_photo:null}).eq("id",id);
     if(saved.error) throw new Error("Le suivi de la publication est indisponible.");
     await editOriginal(e,"✅ Annonce publiée dans <#"+draft.channel_id+">.");
   } catch(err) {
@@ -124,7 +133,7 @@ async function updateDraft(e:Event,id:string,action:"publish"|"cancel") {
       await db.from("team_discord_recruitment_drafts").update({status:"uncertain"}).eq("id",id).eq("status","publishing");
       throw new Error(message+" Vérifie le salon avant de créer une nouvelle annonce.");
     }
-    await db.from("team_discord_recruitment_drafts").update({status:"cancelled"}).eq("id",id).eq("status","publishing");
+    await db.from("team_discord_recruitment_drafts").update({status:"cancelled",custom_photo:null}).eq("id",id).eq("status","publishing");
     throw new Error(message);
   }
 }

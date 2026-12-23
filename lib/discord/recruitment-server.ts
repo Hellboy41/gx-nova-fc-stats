@@ -4,7 +4,8 @@ import { recruitmentCommand, validSnowflake } from "@/lib/discord/recruitment";
 
 type DiscordRole={id:string;name:string;position:number;managed?:boolean};
 type DiscordChannel={id:string;name:string;type:number;guild_id?:string;position?:number};
-export type RecruitmentSettings={roster_id:string;guild_id:string;staff_role_id:string;channel_id:string;command_id:string};
+export type RecruitmentSettings={roster_id:string;guild_id:string;staff_role_id:string;channel_id:string;command_id:string;command_revision:number};
+const COMMAND_REVISION=2;
 
 export async function recruitmentGuild(rosterId:string) {
   const {data,error}=await createAdminClient().from("team_composition_channels")
@@ -15,7 +16,7 @@ export async function recruitmentGuild(rosterId:string) {
 }
 export async function recruitmentSettings(rosterId:string):Promise<RecruitmentSettings|null> {
   const {data,error}=await createAdminClient().from("team_discord_recruitment_settings")
-    .select("roster_id,guild_id,staff_role_id,channel_id,command_id").eq("roster_id",rosterId).maybeSingle();
+    .select("roster_id,guild_id,staff_role_id,channel_id,command_id,command_revision").eq("roster_id",rosterId).maybeSingle();
   if(error) throw new Error("Impossible de lire le réglage de recrutement.");
   return data as RecruitmentSettings|null;
 }
@@ -52,14 +53,42 @@ export async function configureRecruitment(rosterId:string,role:string,channel:s
     :await botRequest(base,"POST",recruitmentCommand);
   if(!validSnowflake(command?.id)) throw new Error("Discord n’a pas confirmé la commande.");
   const {error}=await db.from("team_discord_recruitment_settings").upsert({
-    roster_id:rosterId,guild_id:guild,staff_role_id:role,channel_id:channel,command_id:command.id,updated_at:new Date().toISOString(),
+    roster_id:rosterId,guild_id:guild,staff_role_id:role,channel_id:channel,command_id:command.id,command_revision:COMMAND_REVISION,updated_at:new Date().toISOString(),
   },{onConflict:"roster_id"});
   if(error) throw new Error("Commande créée, mais réglage non enregistré. Réessaie depuis les réglages.");
   return {guildId:guild,commandId:command.id};
 }
 export async function recruitmentSettingsForGuild(guild:string):Promise<RecruitmentSettings|null> {
   const {data,error}=await createAdminClient().from("team_discord_recruitment_settings")
-    .select("roster_id,guild_id,staff_role_id,channel_id,command_id").eq("guild_id",guild).maybeSingle();
+    .select("roster_id,guild_id,staff_role_id,channel_id,command_id,command_revision").eq("guild_id",guild).maybeSingle();
   if(error) throw new Error("Configuration indisponible.");
   return data as RecruitmentSettings|null;
+}
+export async function refreshRecruitmentCommand(settings:RecruitmentSettings,applicationId:string) {
+  if(settings.command_revision>=COMMAND_REVISION) return;
+  if(!validSnowflake(applicationId)||!validSnowflake(settings.guild_id)||!validSnowflake(settings.command_id))
+    throw new Error("Commande invalide.");
+  await botRequest("/applications/"+applicationId+"/guilds/"+settings.guild_id+"/commands/"+settings.command_id,
+    "PATCH",{options:recruitmentCommand.options});
+  const {error}=await createAdminClient().from("team_discord_recruitment_settings")
+    .update({command_revision:COMMAND_REVISION,updated_at:new Date().toISOString()})
+    .eq("roster_id",settings.roster_id).eq("command_id",settings.command_id);
+  if(error) throw new Error("Mise à jour de la commande non enregistrée.");
+}
+export async function maintainRecruitmentCommands() {
+  const db=createAdminClient();
+  const cleanup=await db.from("team_discord_recruitment_drafts").update({custom_photo:null})
+    .lt("expires_at",new Date().toISOString()).not("custom_photo","is",null);
+  if(cleanup.error) throw new Error("Nettoyage des aperçus indisponible.");
+  const {data,error}=await db.from("team_discord_recruitment_settings")
+    .select("roster_id,guild_id,staff_role_id,channel_id,command_id,command_revision")
+    .lt("command_revision",COMMAND_REVISION);
+  if(error) throw new Error("Réglages de recrutement indisponibles.");
+  if(!data?.length) return;
+  const app=await botRequest("/applications/@me","GET") as {id?:string};
+  if(!validSnowflake(app.id)) throw new Error("Application Discord introuvable.");
+  for(const settings of data as RecruitmentSettings[]) {
+    try {await refreshRecruitmentCommand(settings,app.id);}
+    catch {console.error("Mise à jour de la commande de recrutement impossible.");}
+  }
 }
